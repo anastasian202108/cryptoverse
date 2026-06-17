@@ -1,50 +1,74 @@
-/* ============================================================
-   CRYPTOVERSE — Main App Logic
-   ============================================================ */
-
 'use strict';
 
-// ─── CONFIG ───────────────────────────────────────────────────
+// ─── CONFIG ─────────────────────────────────────────────
 const COINGECKO  = 'https://api.coingecko.com/api/v3';
 const FNG_API    = 'https://api.alternative.me/fng/?limit=1';
-const REFRESH_MS = 60000; // auto-refresh every 60s
+const REFRESH_MS = 60000;
 const CACHE      = {};
-const CACHE_TTL  = 45000; // 45s
+const CACHE_TTL  = 45000;
 
-// ─── STATE ────────────────────────────────────────────────────
+// ─── STATE ──────────────────────────────────────────────
 const state = {
-  topCoins:    [],
-  allMarkets:  [],
-  portfolio:   JSON.parse(localStorage.getItem('cv_portfolio') || '[]'),
-  openaiKey:   localStorage.getItem('cv_openai_key') || '',
-  chatHistory: [],
-  priceChart:  null,
-  pieChart:    null,
-  currentCoin: 'bitcoin',
-  currentDays: 7,
-  demoMode:    false,
+  topCoins:       [],
+  allMarkets:     [],
+  portfolio:      JSON.parse(localStorage.getItem('cv_portfolio')   || '[]'),
+  portHistory:    JSON.parse(localStorage.getItem('cv_port_hist')   || '[]'),
+  openaiKey:      localStorage.getItem('cv_openai_key') || '',
+  chatHistory:    [],
+  tradingChatHistory: [],
+  priceChart:     null,
+  pieChart:       null,
+  historyChart:   null,
+  currentCoin:    'bitcoin',
+  currentDays:    7,
+  chartType:      'line',
+  demoMode:       false,
+  rateLimited:    false,
+  rateTimer:      null,
+  lastSignals:    null,
+  signalType:     'momentum',
+  chartInitialized: false,
 };
 
-// ─── NAVIGATION ──────────────────────────────────────────────
-const pages  = document.querySelectorAll('.page');
+// ─── DYNAMIC NAV OFFSET (rate banner can shift things) ─
+function updateNavOffset() {
+  const bannerVisible = document.getElementById('rateBanner').style.display !== 'none';
+  const bannerH = bannerVisible ? 42 : 0;
+  const root = document.documentElement;
+  const tickerH = 34, navH = 62;
+  document.getElementById('tickerBar').style.top  = bannerH + 'px';
+  document.getElementById('mainNav').style.top    = (bannerH + tickerH) + 'px';
+  document.getElementById('mobileMenu').style.top = (bannerH + tickerH + navH) + 'px';
+  document.querySelectorAll('.page').forEach(p => {
+    p.style.paddingTop = (bannerH + tickerH + navH + 32) + 'px';
+  });
+}
+updateNavOffset();
+
+// ─── NAVIGATION ──────────────────────────────────────────
+const pages   = document.querySelectorAll('.page');
 const navBtns = document.querySelectorAll('.nav-btn');
 
 function showPage(name) {
-  pages.forEach(p => p.classList.toggle('active', p.id === `page-${name}`));
+  pages.forEach(p   => p.classList.toggle('active', p.id === `page-${name}`));
   navBtns.forEach(b => b.classList.toggle('active', b.dataset.page === name));
   document.getElementById('mobileMenu').classList.remove('open');
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (name === 'chart' && !state.chartInitialized) {
+    state.chartInitialized = true;
+    loadPriceChart(state.currentCoin, state.currentDays);
+  }
+  if (name === 'portfolio') renderPortfolio();
 }
 
-document.querySelectorAll('[data-page]').forEach(el => {
-  el.addEventListener('click', () => showPage(el.dataset.page));
-});
+document.querySelectorAll('[data-page]').forEach(el =>
+  el.addEventListener('click', () => showPage(el.dataset.page))
+);
+document.getElementById('hamburger').addEventListener('click', () =>
+  document.getElementById('mobileMenu').classList.toggle('open')
+);
 
-document.getElementById('hamburger').addEventListener('click', () => {
-  document.getElementById('mobileMenu').classList.toggle('open');
-});
-
-// ─── TOAST ──────────────────────────────────────────────────
+// ─── TOAST ──────────────────────────────────────────────
 function toast(msg, ms = 2500) {
   const t = document.getElementById('toast');
   t.textContent = msg;
@@ -52,7 +76,7 @@ function toast(msg, ms = 2500) {
   setTimeout(() => t.classList.remove('show'), ms);
 }
 
-// ─── HELPERS ─────────────────────────────────────────────────
+// ─── HELPERS ────────────────────────────────────────────
 function fmt(n, digits = 2) {
   if (n === null || n === undefined || isNaN(n)) return '—';
   if (Math.abs(n) >= 1e12) return '$' + (n / 1e12).toFixed(2) + 'T';
@@ -70,31 +94,80 @@ function fmtPct(n) {
 
 function pctClass(n) { return n >= 0 ? 'up' : 'down'; }
 
-function imgEl(src, alt, cls = '') {
-  const img = document.createElement('img');
-  img.src = src;
-  img.alt = alt;
-  img.className = cls;
-  img.onerror = function() {
-    const fb = document.createElement('div');
-    fb.className = 'coin-logo-fallback';
-    fb.textContent = alt.slice(0,3).toUpperCase();
-    this.replaceWith(fb);
-  };
-  return img;
+// ─── RATE LIMIT HANDLING ─────────────────────────────────
+function showRateBanner(seconds = 62) {
+  state.rateLimited = true;
+  const banner = document.getElementById('rateBanner');
+  const countdown = document.getElementById('rateCountdown');
+  const liveDot = document.getElementById('liveDot');
+  const liveLabel = document.getElementById('liveLabel');
+  banner.style.display = 'flex';
+  liveDot.classList.add('error');
+  liveLabel.classList.add('error');
+  liveLabel.textContent = 'LIMITED';
+  updateNavOffset();
+
+  let secs = seconds;
+  countdown.textContent = secs;
+  if (state.rateTimer) clearInterval(state.rateTimer);
+  state.rateTimer = setInterval(() => {
+    secs--;
+    countdown.textContent = secs;
+    if (secs <= 0) {
+      clearInterval(state.rateTimer);
+      hideRateBanner();
+      retryFetch();
+    }
+  }, 1000);
 }
+
+function hideRateBanner() {
+  state.rateLimited = false;
+  const banner = document.getElementById('rateBanner');
+  const liveDot = document.getElementById('liveDot');
+  const liveLabel = document.getElementById('liveLabel');
+  banner.style.display = 'none';
+  liveDot.classList.remove('error');
+  liveLabel.classList.remove('error');
+  liveLabel.textContent = 'LIVE';
+  if (state.rateTimer) clearInterval(state.rateTimer);
+  updateNavOffset();
+}
+
+document.getElementById('rateBannerClose').addEventListener('click', hideRateBanner);
+document.getElementById('rateRetryBtn').addEventListener('click', () => {
+  hideRateBanner();
+  clearCache();
+  retryFetch();
+});
+
+function retryFetch() {
+  clearCache();
+  Promise.all([loadGlobalStats(), loadTopCoins()]).then(() => {
+    document.getElementById('lastUpdated').textContent = 'Updated: ' + new Date().toLocaleTimeString();
+    toast('✓ Data refreshed!');
+  });
+}
+
+// ─── CACHE ──────────────────────────────────────────────
+function clearCache() { Object.keys(CACHE).forEach(k => delete CACHE[k]); }
 
 async function fetchWithCache(url, ttl = CACHE_TTL) {
   const now = Date.now();
   if (CACHE[url] && now - CACHE[url].ts < ttl) return CACHE[url].data;
   const res = await fetch(url);
+  if (res.status === 429) {
+    const retryAfter = parseInt(res.headers.get('Retry-After') || '62');
+    showRateBanner(retryAfter);
+    throw new Error('RATE_LIMITED');
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   CACHE[url] = { data, ts: now };
   return data;
 }
 
-// ─── TICKER ──────────────────────────────────────────────────
+// ─── TICKER ─────────────────────────────────────────────
 function buildTicker(coins) {
   if (!coins.length) return;
   const items = coins.slice(0, 20).map(c => {
@@ -105,51 +178,59 @@ function buildTicker(coins) {
       <span class="${up ? 'ticker-up' : 'ticker-down'}">${fmtPct(c.price_change_percentage_24h)}</span>
     </span>`;
   }).join('');
-  const doubled = items + items; // duplicate for seamless loop
-  document.getElementById('tickerTrack').innerHTML = doubled;
+  document.getElementById('tickerTrack').innerHTML = items + items;
 }
 
-// ─── GLOBAL STATS ────────────────────────────────────────────
+// ─── GLOBAL STATS ────────────────────────────────────────
 async function loadGlobalStats() {
   try {
     const [global, fng] = await Promise.all([
       fetchWithCache(`${COINGECKO}/global`),
       fetchWithCache(FNG_API, 300000),
     ]);
-    const d = global.data;
+    const d   = global.data;
     const mcap = d.total_market_cap.usd;
     const mcapChange = d.market_cap_change_percentage_24h_usd;
-    const vol = d.total_volume.usd;
+    const vol    = d.total_volume.usd;
     const btcDom = d.market_cap_percentage.btc;
 
-    document.getElementById('globalMarketCap').textContent = fmt(mcap);
-    const mcEl = document.getElementById('globalMcChange');
-    mcEl.textContent = fmtPct(mcapChange);
-    mcEl.className = 'stat-change ' + pctClass(mcapChange);
-
-    document.getElementById('globalVolume').textContent = fmt(vol);
-
-    document.getElementById('btcDominance').textContent = btcDom.toFixed(1) + '%';
-    document.getElementById('dominanceBar').style.width = btcDom.toFixed(1) + '%';
-
-    // Fear & Greed
-    const fngVal = parseInt(fng.data[0].value);
-    const fngName = fng.data[0].value_classification;
-    document.getElementById('fngValue').textContent = fngVal;
-    document.getElementById('fngLabel').textContent = fngName;
-    document.getElementById('fngBar').style.left = fngVal + '%';
-    const fngEl = document.getElementById('fngValue');
-    if (fngVal <= 25)      fngEl.style.color = '#ef4444';
-    else if (fngVal <= 45) fngEl.style.color = '#f59e0b';
-    else if (fngVal <= 55) fngEl.style.color = '#eab308';
-    else if (fngVal <= 75) fngEl.style.color = '#22c55e';
-    else                   fngEl.style.color = '#10b981';
+    document.getElementById('globalStats').innerHTML = `
+      <div class="stat-card">
+        <div class="stat-label">Total Market Cap</div>
+        <div class="stat-value">${fmt(mcap)}</div>
+        <div class="stat-change ${pctClass(mcapChange)}">${fmtPct(mcapChange)} (24h)</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">24h Volume</div>
+        <div class="stat-value">${fmt(vol)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">BTC Dominance</div>
+        <div class="stat-value">${btcDom.toFixed(1)}%</div>
+        <div class="dominance-bar-wrap"><div class="dominance-bar" style="width:${btcDom.toFixed(1)}%"></div></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Fear & Greed Index</div>
+        <div class="fng-wrap">
+          <div class="fng-value" style="color:${fngColor(parseInt(fng.data[0].value))}">${fng.data[0].value}</div>
+          <div class="fng-label" style="color:${fngColor(parseInt(fng.data[0].value))}">${fng.data[0].value_classification}</div>
+        </div>
+        <div class="fng-bar-wrap"><div class="fng-bar" style="left:${fng.data[0].value}%"></div></div>
+      </div>`;
   } catch(e) {
-    console.warn('Global stats error:', e.message);
+    if (e.message !== 'RATE_LIMITED') console.warn('Global stats error:', e.message);
   }
 }
 
-// ─── TOP COINS ───────────────────────────────────────────────
+function fngColor(v) {
+  if (v <= 25) return '#ef4444';
+  if (v <= 45) return '#f59e0b';
+  if (v <= 55) return '#eab308';
+  if (v <= 75) return '#22c55e';
+  return '#10b981';
+}
+
+// ─── TOP COINS ───────────────────────────────────────────
 async function loadTopCoins() {
   try {
     const coins = await fetchWithCache(
@@ -157,20 +238,22 @@ async function loadTopCoins() {
     );
     state.topCoins   = coins;
     state.allMarkets = coins;
-
     buildTicker(coins);
     renderTopCoinsGrid(coins.slice(0, 12));
     renderMovers(coins);
     renderMarketTable(coins);
+    if (state.rateLimited) hideRateBanner();
   } catch(e) {
-    console.warn('Top coins error:', e.message);
-    document.getElementById('topCoinsGrid').innerHTML = '<div class="loading-state">⚠ Rate limited. Please wait 60s and refresh.</div>';
+    if (e.message !== 'RATE_LIMITED') {
+      console.warn('Top coins error:', e.message);
+      document.getElementById('topCoinsGrid').innerHTML =
+        '<div class="loading-state">⚠ Could not load data. Check your connection.</div>';
+    }
   }
 }
 
 function renderTopCoinsGrid(coins) {
-  const grid = document.getElementById('topCoinsGrid');
-  grid.innerHTML = coins.map(c => {
+  document.getElementById('topCoinsGrid').innerHTML = coins.map(c => {
     const up = c.price_change_percentage_24h >= 0;
     return `<div class="coin-card" onclick="openCoinChart('${c.id}')">
       <div class="coin-card-top">
@@ -187,33 +270,27 @@ function renderTopCoinsGrid(coins) {
 }
 
 function renderMovers(coins) {
-  const sorted = [...coins].sort((a,b) => b.price_change_percentage_24h - a.price_change_percentage_24h);
+  const sorted  = [...coins].sort((a,b) => b.price_change_percentage_24h - a.price_change_percentage_24h);
   const gainers = sorted.slice(0, 5);
   const losers  = sorted.slice(-5).reverse();
-
-  function moverRow(c, isGainer) {
-    const pct = c.price_change_percentage_24h;
-    return `<div class="mover-row" onclick="openCoinChart('${c.id}')">
-      <img src="${c.image}" alt="${c.symbol}" class="mover-logo" onerror="this.style.display='none'">
-      <div class="mover-info">
-        <div class="mover-sym">${c.symbol.toUpperCase()}</div>
-        <div class="mover-price">${fmt(c.current_price)}</div>
-      </div>
-      <span class="coin-change ${isGainer ? 'up' : 'down'}">${fmtPct(pct)}</span>
-    </div>`;
-  }
-
-  document.getElementById('gainersListEl').innerHTML = gainers.map(c => moverRow(c, true)).join('');
-  document.getElementById('losersListEl').innerHTML  = losers.map(c => moverRow(c, false)).join('');
+  const row = (c, cls) => `<div class="mover-row" onclick="openCoinChart('${c.id}')">
+    <img src="${c.image}" alt="${c.symbol}" class="mover-logo" onerror="this.style.display='none'">
+    <div class="mover-info">
+      <div class="mover-sym">${c.symbol.toUpperCase()}</div>
+      <div class="mover-price">${fmt(c.current_price)}</div>
+    </div>
+    <span class="coin-change ${cls}">${fmtPct(c.price_change_percentage_24h)}</span>
+  </div>`;
+  document.getElementById('gainersListEl').innerHTML = gainers.map(c => row(c,'up')).join('');
+  document.getElementById('losersListEl').innerHTML  = losers.map(c => row(c,'down')).join('');
 }
 
-// ─── MARKET TABLE ────────────────────────────────────────────
+// ─── MARKET TABLE ────────────────────────────────────────
 function renderMarketTable(coins) {
   const tbody = document.getElementById('marketTableBody');
   tbody.innerHTML = coins.map((c, i) => {
     const up24 = c.price_change_percentage_24h >= 0;
     const up7  = (c.price_change_percentage_7d_in_currency || 0) >= 0;
-    const sparkId = `spark-${c.id}`;
     return `<tr onclick="openCoinChart('${c.id}')">
       <td class="td-rank">${i + 1}</td>
       <td><div class="td-coin">
@@ -221,19 +298,18 @@ function renderMarketTable(coins) {
         <div><div class="td-coin-name">${c.name}</div><div class="td-coin-sym">${c.symbol}</div></div>
       </div></td>
       <td class="td-price">${fmt(c.current_price)}</td>
-      <td><span class="coin-change ${up24 ? 'up' : 'down'}">${fmtPct(c.price_change_percentage_24h)}</span></td>
-      <td><span class="coin-change ${up7 ? 'up' : 'down'}">${fmtPct(c.price_change_percentage_7d_in_currency)}</span></td>
+      <td><span class="coin-change ${up24?'up':'down'}">${fmtPct(c.price_change_percentage_24h)}</span></td>
+      <td><span class="coin-change ${up7?'up':'down'}">${fmtPct(c.price_change_percentage_7d_in_currency)}</span></td>
       <td class="td-mcap">${fmt(c.market_cap)}</td>
       <td class="td-vol">${fmt(c.total_volume)}</td>
-      <td class="sparkline-cell"><canvas id="${sparkId}" width="80" height="30"></canvas></td>
+      <td class="sparkline-cell"><canvas id="spark-${c.id}" width="80" height="30"></canvas></td>
     </tr>`;
   }).join('');
-
-  // Draw sparklines
   coins.forEach(c => {
     const canvas = document.getElementById(`spark-${c.id}`);
-    if (!canvas || !c.sparkline_in_7d?.price?.length) return;
-    drawSparkline(canvas, c.sparkline_in_7d.price, c.price_change_percentage_7d_in_currency >= 0);
+    if (canvas && c.sparkline_in_7d?.price?.length) {
+      drawSparkline(canvas, c.sparkline_in_7d.price, (c.price_change_percentage_7d_in_currency || 0) >= 0);
+    }
   });
 }
 
@@ -243,7 +319,6 @@ function drawSparkline(canvas, prices, isUp) {
   const min = Math.min(...prices), max = Math.max(...prices);
   const range = max - min || 1;
   const color = isUp ? '#10b981' : '#ef4444';
-
   ctx.clearRect(0, 0, w, h);
   ctx.beginPath();
   prices.forEach((p, i) => {
@@ -254,50 +329,47 @@ function drawSparkline(canvas, prices, isUp) {
   ctx.strokeStyle = color;
   ctx.lineWidth = 1.5;
   ctx.stroke();
-
-  // Fill
   ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
   ctx.fillStyle = isUp ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)';
   ctx.fill();
 }
 
-// Market search & sort
 document.getElementById('marketSearch').addEventListener('input', e => {
   const q = e.target.value.toLowerCase();
-  const filtered = state.allMarkets.filter(c =>
+  renderMarketTable(state.allMarkets.filter(c =>
     c.name.toLowerCase().includes(q) || c.symbol.toLowerCase().includes(q)
-  );
-  renderMarketTable(filtered);
+  ));
 });
 
 document.querySelectorAll('.mf-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.mf-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    const key = btn.dataset.sort;
-    const sorted = [...state.allMarkets].sort((a,b) => (b[key] || 0) - (a[key] || 0));
+    const sorted = [...state.allMarkets].sort((a,b) => (b[btn.dataset.sort]||0) - (a[btn.dataset.sort]||0));
     renderMarketTable(sorted);
   });
 });
 
-// ─── CHART PAGE ──────────────────────────────────────────────
-function openCoinChart(coinId) {
+// ─── CHART PAGE ──────────────────────────────────────────
+window.openCoinChart = function(coinId) {
   state.currentCoin = coinId;
   document.getElementById('coinSelect').value = coinId;
+  state.chartInitialized = true;
   showPage('chart');
   loadPriceChart(coinId, state.currentDays);
-}
+};
 
 async function loadPriceChart(coinId, days) {
   document.getElementById('chartLoading').style.display = 'flex';
   try {
-    const [chartData, coinInfo] = await Promise.all([
-      fetchWithCache(`${COINGECKO}/coins/${coinId}/market_chart?vs_currency=usd&days=${days}`),
-      fetchWithCache(`${COINGECKO}/coins/${coinId}?localization=false&tickers=false&community_data=false&developer_data=false`),
-    ]);
+    const isCandle = state.chartType === 'candlestick';
 
-    // Update coin info bar
-    const coin = coinInfo.market_data;
+    // Always fetch coin info for stats
+    const coinInfo = await fetchWithCache(
+      `${COINGECKO}/coins/${coinId}?localization=false&tickers=false&community_data=false&developer_data=false`
+    );
+
+    const coin  = coinInfo.market_data;
     const price = coin.current_price.usd;
     const change = coin.price_change_percentage_24h;
     document.getElementById('cciName').textContent = coinInfo.name;
@@ -305,10 +377,9 @@ async function loadPriceChart(coinId, days) {
     const cciChange = document.getElementById('cciChange');
     cciChange.textContent = fmtPct(change);
     cciChange.className = 'cci-change ' + pctClass(change);
-    const logoWrap = document.getElementById('cciLogo');
-    logoWrap.innerHTML = `<img src="${coinInfo.image.large}" style="width:40px;height:40px;border-radius:50%;object-fit:cover">`;
+    document.getElementById('cciLogo').innerHTML =
+      `<img src="${coinInfo.image.large}" style="width:40px;height:40px;border-radius:50%;object-fit:cover">`;
 
-    // Chart stats
     document.getElementById('chartStats').innerHTML = [
       { label: 'Market Cap',    value: fmt(coin.market_cap.usd) },
       { label: '24h Volume',    value: fmt(coin.total_volume.usd) },
@@ -318,84 +389,141 @@ async function loadPriceChart(coinId, days) {
       { label: 'Circulating',   value: coin.circulating_supply ? coin.circulating_supply.toLocaleString() : '—' },
     ].map(s => `<div class="cs-card"><div class="cs-label">${s.label}</div><div class="cs-value">${s.value}</div></div>`).join('');
 
-    // Draw chart
-    const prices = chartData.prices;
-    const labels = prices.map(p => {
-      const d = new Date(p[0]);
-      return days <= 1 ? d.toLocaleTimeString('en',{hour:'2-digit',minute:'2-digit'})
-           : days <= 30 ? d.toLocaleDateString('en',{month:'short',day:'numeric'})
-           : d.toLocaleDateString('en',{month:'short',day:'numeric'});
-    });
-    const vals = prices.map(p => p[1]);
-    const isUp = vals[vals.length-1] >= vals[0];
-    const color = isUp ? '#10b981' : '#ef4444';
-
-    if (state.priceChart) state.priceChart.destroy();
+    if (state.priceChart) { state.priceChart.destroy(); state.priceChart = null; }
     const canvas = document.getElementById('priceChart');
-    const ctx = canvas.getContext('2d');
+    const ctx    = canvas.getContext('2d');
 
-    const gradient = ctx.createLinearGradient(0, 0, 0, 400);
-    gradient.addColorStop(0, isUp ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)');
-    gradient.addColorStop(1, 'rgba(0,0,0,0)');
+    if (isCandle) {
+      // ── CANDLESTICK ──
+      const ohlc = await fetchWithCache(
+        `${COINGECKO}/coins/${coinId}/ohlc?vs_currency=usd&days=${days}`
+      );
 
-    state.priceChart = new Chart(ctx, {
-      type: 'line',
-      data: {
-        labels,
-        datasets: [{
-          data: vals,
-          borderColor: color,
-          borderWidth: 2,
-          backgroundColor: gradient,
-          fill: true,
-          pointRadius: 0,
-          pointHoverRadius: 4,
-          tension: 0.3,
-        }],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: true,
-        interaction: { intersect: false, mode: 'index' },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            backgroundColor: '#0f1a2e',
-            borderColor: 'rgba(59,130,246,0.3)',
-            borderWidth: 1,
-            titleColor: '#7ba4f8',
-            bodyColor: '#e2eaf8',
-            callbacks: {
-              label: ctx => fmt(ctx.raw),
+      const isUp = ohlc.length > 1 && ohlc[ohlc.length-1][4] >= ohlc[0][1];
+
+      const candleData = ohlc.map(d => ({
+        x: d[0],
+        o: d[1],
+        h: d[2],
+        l: d[3],
+        c: d[4],
+      }));
+
+      state.priceChart = new Chart(ctx, {
+        type: 'candlestick',
+        data: {
+          datasets: [{
+            label: coinInfo.name,
+            data: candleData,
+            color: {
+              up:   '#10b981',
+              down: '#ef4444',
+              unchanged: '#9ca3af',
+            },
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: true,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#0f1a2e',
+              borderColor: 'rgba(59,130,246,0.3)',
+              borderWidth: 1,
+              titleColor: '#7ba4f8',
+              bodyColor: '#e2eaf8',
+              callbacks: {
+                label: ctx => {
+                  const d = ctx.raw;
+                  return [`O: ${fmt(d.o)}`, `H: ${fmt(d.h)}`, `L: ${fmt(d.l)}`, `C: ${fmt(d.c)}`];
+                },
+              },
+            },
+          },
+          scales: {
+            x: {
+              type: 'timeseries',
+              ticks: { color: 'rgba(226,234,248,0.4)', font: { size: 10, family: 'Inter' }, maxTicksLimit: 6 },
+              grid: { color: 'rgba(255,255,255,0.04)' },
+            },
+            y: {
+              position: 'right',
+              ticks: { color: 'rgba(226,234,248,0.4)', font: { size: 10, family: 'Space Mono' }, callback: v => fmt(v, 0) },
+              grid: { color: 'rgba(255,255,255,0.04)' },
             },
           },
         },
-        scales: {
-          x: {
-            ticks: {
-              color: 'rgba(226,234,248,0.4)',
-              font: { size: 10, family: 'Inter' },
-              maxTicksLimit: days <= 1 ? 8 : 7,
+      });
+    } else {
+      // ── LINE CHART ──
+      const chartData = await fetchWithCache(
+        `${COINGECKO}/coins/${coinId}/market_chart?vs_currency=usd&days=${days}`
+      );
+      const prices = chartData.prices;
+      const labels = prices.map(p => {
+        const d = new Date(p[0]);
+        return days <= 1  ? d.toLocaleTimeString('en',{hour:'2-digit',minute:'2-digit'})
+             : d.toLocaleDateString('en',{month:'short',day:'numeric'});
+      });
+      const vals = prices.map(p => p[1]);
+      const isUp = vals[vals.length-1] >= vals[0];
+      const color = isUp ? '#10b981' : '#ef4444';
+      const gradient = ctx.createLinearGradient(0, 0, 0, 400);
+      gradient.addColorStop(0, isUp ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)');
+      gradient.addColorStop(1, 'rgba(0,0,0,0)');
+
+      state.priceChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [{
+            data: vals,
+            borderColor: color,
+            borderWidth: 2,
+            backgroundColor: gradient,
+            fill: true,
+            pointRadius: 0,
+            pointHoverRadius: 4,
+            tension: 0.3,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: true,
+          interaction: { intersect: false, mode: 'index' },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#0f1a2e',
+              borderColor: 'rgba(59,130,246,0.3)',
+              borderWidth: 1,
+              titleColor: '#7ba4f8',
+              bodyColor: '#e2eaf8',
+              callbacks: { label: ctx => fmt(ctx.raw) },
             },
-            grid: { color: 'rgba(255,255,255,0.04)' },
           },
-          y: {
-            position: 'right',
-            ticks: {
-              color: 'rgba(226,234,248,0.4)',
-              font: { size: 10, family: 'Space Mono' },
-              callback: v => fmt(v, 0),
+          scales: {
+            x: {
+              ticks: { color: 'rgba(226,234,248,0.4)', font: { size: 10, family: 'Inter' }, maxTicksLimit: days <= 1 ? 8 : 7 },
+              grid: { color: 'rgba(255,255,255,0.04)' },
             },
-            grid: { color: 'rgba(255,255,255,0.04)' },
+            y: {
+              position: 'right',
+              ticks: { color: 'rgba(226,234,248,0.4)', font: { size: 10, family: 'Space Mono' }, callback: v => fmt(v, 0) },
+              grid: { color: 'rgba(255,255,255,0.04)' },
+            },
           },
         },
-      },
-    });
+      });
+    }
 
     document.getElementById('chartLoading').style.display = 'none';
   } catch(e) {
-    document.getElementById('chartLoading').textContent = '⚠ Could not load chart data. Please try again.';
-    console.warn('Chart error:', e.message);
+    if (e.message !== 'RATE_LIMITED') {
+      document.getElementById('chartLoading').innerHTML =
+        '<div class="chart-loading-inner" style="color:var(--red)">⚠ Could not load chart. Try refreshing.</div>';
+    }
   }
 }
 
@@ -405,19 +533,97 @@ document.querySelectorAll('.tr-btn').forEach(btn => {
     document.querySelectorAll('.tr-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     state.currentDays = parseInt(btn.dataset.days);
-    loadPriceChart(state.currentCoin, state.currentDays);
+    if (state.chartInitialized) loadPriceChart(state.currentCoin, state.currentDays);
   });
 });
 
-// Coin selector
-document.getElementById('coinSelect').addEventListener('change', e => {
-  state.currentCoin = e.target.value;
-  loadPriceChart(state.currentCoin, state.currentDays);
+// Chart type toggle
+document.querySelectorAll('.ct-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.ct-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.chartType = btn.dataset.type;
+    if (state.chartInitialized) loadPriceChart(state.currentCoin, state.currentDays);
+  });
 });
 
-// ─── PORTFOLIO ───────────────────────────────────────────────
+document.getElementById('coinSelect').addEventListener('change', e => {
+  state.currentCoin = e.target.value;
+  if (state.chartInitialized) loadPriceChart(state.currentCoin, state.currentDays);
+});
+
+// ─── PORTFOLIO ───────────────────────────────────────────
+const PIE_COLORS = ['#3b82f6','#10b981','#f59e0b','#8b5cf6','#ef4444','#06b6d4','#f472b6','#a3e635','#fb923c','#e879f9'];
+
 function savePortfolio() {
   localStorage.setItem('cv_portfolio', JSON.stringify(state.portfolio));
+}
+
+function savePortfolioSnapshot(totalValue) {
+  if (totalValue <= 0) return;
+  const now   = Date.now();
+  const today = new Date().toDateString();
+  // Replace today's snapshot if it exists, else append
+  const hist  = state.portHistory.filter(s => new Date(s.ts).toDateString() !== today);
+  hist.push({ ts: now, value: totalValue });
+  // Keep last 60 days
+  state.portHistory = hist.slice(-60);
+  localStorage.setItem('cv_port_hist', JSON.stringify(state.portHistory));
+}
+
+function renderPortfolioHistoryChart() {
+  const hist = state.portHistory;
+  const wrap = document.getElementById('portfolioHistoryWrap');
+  if (hist.length < 2) { wrap.style.display = 'none'; return; }
+  wrap.style.display = 'block';
+
+  const labels = hist.map(h => new Date(h.ts).toLocaleDateString('en',{month:'short',day:'numeric'}));
+  const vals   = hist.map(h => h.value);
+  const isUp   = vals[vals.length-1] >= vals[0];
+  const color  = isUp ? '#10b981' : '#ef4444';
+
+  if (state.historyChart) state.historyChart.destroy();
+  const ctx = document.getElementById('portfolioHistoryChart').getContext('2d');
+  const gradient = ctx.createLinearGradient(0,0,0,180);
+  gradient.addColorStop(0, isUp ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)');
+  gradient.addColorStop(1, 'rgba(0,0,0,0)');
+
+  state.historyChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [{
+        data: vals,
+        borderColor: color,
+        borderWidth: 2,
+        backgroundColor: gradient,
+        fill: true,
+        pointRadius: 3,
+        pointBackgroundColor: color,
+        tension: 0.3,
+      }],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#0f1a2e',
+          borderColor: 'rgba(59,130,246,0.3)',
+          borderWidth: 1,
+          callbacks: { label: ctx => fmt(ctx.raw) },
+        },
+      },
+      scales: {
+        x: { ticks: { color: 'rgba(226,234,248,0.4)', font: { size: 10 } }, grid: { display: false } },
+        y: {
+          ticks: { color: 'rgba(226,234,248,0.4)', font: { size: 10, family: 'Space Mono' }, callback: v => fmt(v,0) },
+          grid: { color: 'rgba(255,255,255,0.04)' },
+        },
+      },
+    },
+  });
 }
 
 async function renderPortfolio() {
@@ -427,41 +633,41 @@ async function renderPortfolio() {
     document.getElementById('portfolioTotal').textContent = '$0.00';
     document.getElementById('portfolioPnl').textContent = '';
     if (state.pieChart) { state.pieChart.destroy(); state.pieChart = null; }
+    document.getElementById('portfolioHistoryWrap').style.display = 'none';
     return;
   }
 
-  // Fetch current prices
   const ids = [...new Set(state.portfolio.map(h => h.id))].join(',');
   let prices = {};
   try {
-    const data = await fetchWithCache(`${COINGECKO}/simple/price?ids=${ids}&vs_currencies=usd`);
-    prices = data;
-  } catch(e) { console.warn('Portfolio price fetch error'); }
+    prices = await fetchWithCache(`${COINGECKO}/simple/price?ids=${ids}&vs_currencies=usd`);
+  } catch(e) { if (e.message !== 'RATE_LIMITED') console.warn('Portfolio price error'); }
 
   let totalCurrent = 0, totalCost = 0;
   const rows = state.portfolio.map((h, idx) => {
-    const cp = prices[h.id]?.usd || h.buyPrice;
+    const cp     = prices[h.id]?.usd || h.buyPrice;
     const curVal = cp * h.amount;
-    const costVal = h.buyPrice * h.amount;
-    const pnl = curVal - costVal;
+    const costVal= h.buyPrice * h.amount;
+    const pnl    = curVal - costVal;
     const pnlPct = costVal ? (pnl / costVal) * 100 : 0;
     totalCurrent += curVal;
-    totalCost += costVal;
+    totalCost    += costVal;
     return { h, cp, curVal, pnl, pnlPct, idx };
   });
 
-  const totalPnl = totalCurrent - totalCost;
+  const totalPnl    = totalCurrent - totalCost;
   const totalPnlPct = totalCost ? (totalPnl / totalCost) * 100 : 0;
   document.getElementById('portfolioTotal').textContent = fmt(totalCurrent);
   const pnlEl = document.getElementById('portfolioPnl');
   pnlEl.textContent = `${fmtPct(totalPnlPct)}  (${totalPnl >= 0 ? '+' : ''}${fmt(totalPnl)})`;
   pnlEl.className = 'pt-pnl ' + pctClass(totalPnl);
 
-  // Get coin logos
+  // Save history snapshot
+  savePortfolioSnapshot(totalCurrent);
+  renderPortfolioHistoryChart();
+
   const coinMeta = {};
-  if (state.allMarkets.length) {
-    state.allMarkets.forEach(c => { coinMeta[c.id] = c; });
-  }
+  state.allMarkets.forEach(c => { coinMeta[c.id] = c; });
 
   list.innerHTML = rows.map(({ h, cp, curVal, pnl, pnlPct, idx }) => {
     const meta = coinMeta[h.id] || {};
@@ -474,20 +680,18 @@ async function renderPortfolio() {
       </div>
       <div class="holding-values">
         <div class="holding-cur-val">${fmt(curVal)}</div>
-        <div class="holding-pnl ${pctClass(pnl)}">${fmtPct(pnlPct)} (${pnl >= 0 ? '+' : ''}${fmt(pnl)})</div>
+        <div class="holding-pnl ${pctClass(pnl)}">${fmtPct(pnlPct)} (${pnl >= 0?'+':''}${fmt(pnl)})</div>
       </div>
       <button class="holding-del" onclick="deleteHolding(${idx})" title="Remove">✕</button>
     </div>`;
   }).join('');
 
-  // Pie chart
-  const PIE_COLORS = ['#3b82f6','#10b981','#f59e0b','#8b5cf6','#ef4444','#06b6d4','#f472b6','#a3e635','#fb923c','#e879f9'];
-  const pieData = rows.map(r => r.curVal);
-  const pieLabels = rows.map(r => r.h.symbol.toUpperCase());
-
+  // Pie
   if (state.pieChart) state.pieChart.destroy();
-  const pieCtx = document.getElementById('portfolioPieChart').getContext('2d');
-  state.pieChart = new Chart(pieCtx, {
+  const pieData   = rows.map(r => r.curVal);
+  const pieLabels = rows.map(r => r.h.symbol.toUpperCase());
+  const pieCtx    = document.getElementById('portfolioPieChart').getContext('2d');
+  state.pieChart  = new Chart(pieCtx, {
     type: 'doughnut',
     data: {
       labels: pieLabels,
@@ -503,20 +707,17 @@ async function renderPortfolio() {
       plugins: {
         legend: { display: false },
         tooltip: {
-          callbacks: {
-            label: ctx => `${ctx.label}: ${fmt(ctx.raw)} (${((ctx.raw / totalCurrent) * 100).toFixed(1)}%)`,
-          },
+          callbacks: { label: ctx => `${ctx.label}: ${fmt(ctx.raw)} (${((ctx.raw/totalCurrent)*100).toFixed(1)}%)` },
         },
       },
       cutout: '65%',
     },
   });
 
-  // Legend
-  document.getElementById('portfolioLegend').innerHTML = pieLabels.map((l, i) =>
+  document.getElementById('portfolioLegend').innerHTML = pieLabels.map((l,i) =>
     `<div class="legend-item">
        <div class="legend-dot" style="background:${PIE_COLORS[i]}"></div>
-       ${l} — ${((pieData[i] / totalCurrent) * 100).toFixed(1)}%
+       ${l} — ${((pieData[i]/totalCurrent)*100).toFixed(1)}%
      </div>`
   ).join('');
 }
@@ -528,17 +729,14 @@ window.deleteHolding = function(idx) {
 };
 
 document.getElementById('addHoldingBtn').addEventListener('click', async () => {
-  const select = document.getElementById('addCoinSelect');
-  const amount = parseFloat(document.getElementById('addAmount').value);
+  const select   = document.getElementById('addCoinSelect');
+  const amount   = parseFloat(document.getElementById('addAmount').value);
   const buyPrice = parseFloat(document.getElementById('addBuyPrice').value);
-  if (!amount || !buyPrice || amount <= 0 || buyPrice <= 0) {
-    toast('⚠ Please fill in amount and buy price');
-    return;
-  }
-  const coinId = select.value;
+  if (!amount || !buyPrice || amount <= 0 || buyPrice <= 0) { toast('⚠ Please fill in amount and buy price'); return; }
+  const coinId   = select.value;
   const coinName = select.options[select.selectedIndex].text;
-  const symbol = coinName.match(/\(([^)]+)\)/)?.[1] || coinId.slice(0,4).toUpperCase();
-  const name = coinName.replace(/\s*\([^)]+\)/, '');
+  const symbol   = coinName.match(/\(([^)]+)\)/)?.[1] || coinId.slice(0,4).toUpperCase();
+  const name     = coinName.replace(/\s*\([^)]+\)/, '');
   state.portfolio.push({ id: coinId, name, symbol, amount, buyPrice });
   savePortfolio();
   document.getElementById('addAmount').value = '';
@@ -547,7 +745,7 @@ document.getElementById('addHoldingBtn').addEventListener('click', async () => {
   await renderPortfolio();
 });
 
-// ─── AI INSIGHTS ─────────────────────────────────────────────
+// ─── AI INSIGHTS ─────────────────────────────────────────
 document.getElementById('saveKeyBtn').addEventListener('click', () => {
   const key = document.getElementById('aiKeyInput').value.trim();
   if (!key.startsWith('sk-')) { toast('⚠ Invalid API key format'); return; }
@@ -563,19 +761,28 @@ document.getElementById('skipKeyBtn').addEventListener('click', () => {
 });
 
 document.getElementById('changeKeyBtn').addEventListener('click', () => {
-  document.getElementById('aiKeyWrap').style.display = 'flex';
+  document.getElementById('aiKeyWrap').style.display  = 'flex';
   document.getElementById('aiChatWrap').style.display = 'none';
 });
 
 function showAIChat() {
-  document.getElementById('aiKeyWrap').style.display = 'none';
+  document.getElementById('aiKeyWrap').style.display  = 'none';
   document.getElementById('aiChatWrap').style.display = 'flex';
 }
 
-// Show chat if key already saved
 if (state.openaiKey) showAIChat();
 
-// Suggestions
+// AI Tabs
+document.querySelectorAll('.ai-tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.ai-tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.ai-tab-content').forEach(c => c.classList.remove('active'));
+    tab.classList.add('active');
+    document.getElementById(`tabContent${tab.dataset.tab.charAt(0).toUpperCase() + tab.dataset.tab.slice(1)}`).classList.add('active');
+  });
+});
+
+// Chat suggestions
 document.querySelectorAll('.suggestion-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     document.getElementById('chatInput').value = btn.dataset.q;
@@ -584,20 +791,37 @@ document.querySelectorAll('.suggestion-btn').forEach(btn => {
 });
 
 document.getElementById('sendBtn').addEventListener('click', sendChatMessage);
-document.getElementById('chatInput').addEventListener('keydown', e => {
-  if (e.key === 'Enter') sendChatMessage();
-});
+document.getElementById('chatInput').addEventListener('keydown', e => { if (e.key==='Enter') sendChatMessage(); });
 
 function buildMarketContext() {
   const coins = state.topCoins.slice(0, 10);
   if (!coins.length) return '';
   const topList = coins.map(c =>
-    `${c.name} (${c.symbol.toUpperCase()}): $${c.current_price.toLocaleString()} (${fmtPct(c.price_change_percentage_24h)} 24h)`
+    `${c.name} (${c.symbol.toUpperCase()}): $${c.current_price.toLocaleString()} — 24h: ${fmtPct(c.price_change_percentage_24h)}, Vol: ${fmt(c.total_volume)}`
   ).join('\n');
-  const fngText = document.getElementById('fngValue').textContent;
-  const fngLabel = document.getElementById('fngLabel').textContent;
-  const mcap = document.getElementById('globalMarketCap').textContent;
-  return `\n\n[LIVE MARKET DATA - ${new Date().toUTCString()}]\nTotal Market Cap: ${mcap}\nFear & Greed Index: ${fngText} (${fngLabel})\nTop Coins:\n${topList}`;
+  const fngEl = document.querySelector('.fng-value');
+  const mcapEl = document.querySelector('#globalStats .stat-value');
+  return `\n\n[LIVE MARKET DATA — ${new Date().toUTCString()}]\nTotal Market Cap: ${mcapEl?.textContent || '—'}\nFear & Greed Index: ${fngEl?.textContent || '—'}\nTop Coins:\n${topList}`;
+}
+
+async function callOpenAI(messages, systemMsg) {
+  if (state.demoMode || !state.openaiKey) return null;
+  const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${state.openaiKey}`,
+    },
+    body: JSON.stringify({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'system', content: systemMsg }, ...messages],
+      temperature: 0.7,
+      max_tokens: 700,
+    }),
+  });
+  const data = await res.json();
+  if (data.error) throw new Error(data.error.message);
+  return data.choices[0].message.content;
 }
 
 async function sendChatMessage() {
@@ -605,106 +829,372 @@ async function sendChatMessage() {
   const q = input.value.trim();
   if (!q) return;
   input.value = '';
-
-  addChatMsg('user', q);
-  const typingId = addTypingIndicator();
+  addChatMsg('user', q, 'chatMessages');
+  const typingId = addTypingIndicator('chatMessages');
   document.getElementById('sendBtn').disabled = true;
 
+  let reply;
   if (state.demoMode || !state.openaiKey) {
-    await new Promise(r => setTimeout(r, 1200));
-    removeTypingIndicator(typingId);
-    addChatMsg('assistant', getDemoResponse(q));
-    document.getElementById('sendBtn').disabled = false;
-    return;
+    await new Promise(r => setTimeout(r, 1000));
+    reply = getDemoResponse(q);
+  } else {
+    const context = buildMarketContext();
+    const systemMsg = `You are CryptoVerse AI, an expert cryptocurrency market analyst. Explain clearly for all experience levels. You have access to live market data below. Always include a brief risk disclaimer when discussing investment.\n${context}`;
+    state.chatHistory.push({ role: 'user', content: q });
+    try {
+      reply = await callOpenAI(state.chatHistory.slice(-10), systemMsg);
+      state.chatHistory.push({ role: 'assistant', content: reply });
+    } catch(e) {
+      reply = `⚠ Error: ${e.message}. Check your API key.`;
+    }
   }
 
-  const context = buildMarketContext();
-  const systemMsg = `You are CryptoVerse AI, an expert cryptocurrency market analyst. You explain things clearly for all levels of experience. You have access to live market data. Always be helpful, accurate, and concise. When giving opinions about investment, always remind users that crypto is volatile and this is not financial advice.${context}`;
-
-  state.chatHistory.push({ role: 'user', content: q });
-
-  try {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${state.openaiKey}`,
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
-        messages: [
-          { role: 'system', content: systemMsg },
-          ...state.chatHistory.slice(-10),
-        ],
-        temperature: 0.7,
-        max_tokens: 600,
-      }),
-    });
-
-    const data = await res.json();
-    if (data.error) throw new Error(data.error.message);
-    const reply = data.choices[0].message.content;
-    state.chatHistory.push({ role: 'assistant', content: reply });
-    removeTypingIndicator(typingId);
-    addChatMsg('assistant', reply);
-  } catch(e) {
-    removeTypingIndicator(typingId);
-    addChatMsg('assistant', `⚠ Error: ${e.message}. Please check your API key.`);
-  }
-
+  removeTypingIndicator(typingId);
+  addChatMsg('assistant', reply, 'chatMessages');
   document.getElementById('sendBtn').disabled = false;
 }
 
-function addChatMsg(role, text) {
-  const msgs = document.getElementById('chatMessages');
-  const div = document.createElement('div');
+function addChatMsg(role, text, containerId) {
+  const msgs = document.getElementById(containerId);
+  const div  = document.createElement('div');
   div.className = `chat-msg ${role}`;
   div.innerHTML = `
-    <div class="msg-avatar">${role === 'assistant' ? '◈' : '✦'}</div>
-    <div class="msg-bubble">${text.replace(/\n/g, '<br>')}</div>
-  `;
+    <div class="msg-avatar">${role==='assistant' ? '◈' : '✦'}</div>
+    <div class="msg-bubble">${text.replace(/\n/g,'<br>').replace(/\*\*(.*?)\*\*/g,'<strong>$1</strong>')}</div>`;
   msgs.appendChild(div);
   msgs.scrollTop = msgs.scrollHeight;
 }
 
-function addTypingIndicator() {
-  const msgs = document.getElementById('chatMessages');
-  const id = 'typing-' + Date.now();
-  const div = document.createElement('div');
+function addTypingIndicator(containerId) {
+  const msgs = document.getElementById(containerId);
+  const id   = 'typing-' + Date.now();
+  const div  = document.createElement('div');
   div.className = 'chat-msg assistant';
   div.id = id;
-  div.innerHTML = `
-    <div class="msg-avatar">◈</div>
-    <div class="msg-bubble typing">
-      <div class="typing-dot"></div>
-      <div class="typing-dot"></div>
-      <div class="typing-dot"></div>
-    </div>
-  `;
+  div.innerHTML = `<div class="msg-avatar">◈</div>
+    <div class="msg-bubble typing"><div class="typing-dot"></div><div class="typing-dot"></div><div class="typing-dot"></div></div>`;
   msgs.appendChild(div);
   msgs.scrollTop = msgs.scrollHeight;
   return id;
 }
 
-function removeTypingIndicator(id) {
-  document.getElementById(id)?.remove();
-}
+function removeTypingIndicator(id) { document.getElementById(id)?.remove(); }
 
 function getDemoResponse(q) {
   const ql = q.toLowerCase();
-  if (ql.includes('bitcoin') || ql.includes('btc')) return "Bitcoin (BTC) is the world's first and largest cryptocurrency, created in 2009 by the pseudonymous Satoshi Nakamoto. It operates on a decentralised blockchain, meaning no single government or company controls it. Bitcoin has a fixed supply of 21 million coins, which is one reason many consider it 'digital gold'. Its price is highly volatile — it has gone from near zero to over $60,000 and back down multiple times.\n\n⚠ This is not financial advice. Crypto is high risk.";
-  if (ql.includes('ethereum') || ql.includes('eth')) return "Ethereum (ETH) is the second largest cryptocurrency. Unlike Bitcoin, Ethereum is a programmable blockchain — it lets developers build 'smart contracts' and decentralised apps (dApps). Most NFTs, DeFi platforms, and many tokens are built on Ethereum. It switched to 'Proof of Stake' in 2022 (The Merge), making it far more energy efficient.\n\n⚠ This is not financial advice.";
-  if (ql.includes('fear') || ql.includes('greed')) return "The Crypto Fear & Greed Index measures overall market sentiment on a scale of 0–100:\n\n• 0–25 = Extreme Fear 🔴 (market is very pessimistic, could be a buying opportunity)\n• 25–45 = Fear 🟠\n• 45–55 = Neutral 🟡\n• 55–75 = Greed 🟢\n• 75–100 = Extreme Greed 🟢 (market is very optimistic, could signal a top)\n\nWarren Buffett's famous rule applies here: 'Be greedy when others are fearful, and fearful when others are greedy.'";
-  if (ql.includes('market cap')) return "Market capitalisation (market cap) = current price × total circulating supply.\n\nIt tells you the total value of all coins in existence:\n• Bitcoin: ~$1 Trillion+\n• Total crypto market: ~$2–3 Trillion\n\nA higher market cap generally means a more established, less volatile coin. Small-cap coins can have huge gains but also huge losses. Market cap is more useful than price alone — a $1 coin with 1 trillion supply is worth more than a $50,000 coin with 21 million supply.";
-  if (ql.includes('buy') || ql.includes('invest')) return "Whether now is a good time to invest depends on many factors:\n\n✅ Potential positives: Institutional adoption is growing, Bitcoin ETFs approved in 2024, halving events historically boost prices\n\n❌ Risks: Crypto is extremely volatile (50-80% drops are common), regulatory risks exist globally, it's a high-risk asset class\n\n💡 Common strategies:\n• Dollar Cost Averaging (DCA) — invest small fixed amounts regularly\n• Only invest what you can afford to lose completely\n• Never put your savings into crypto\n\n⚠ This is demo mode. Connect an OpenAI API key for live AI analysis with real market data.";
-  return "Great question! In demo mode, I can answer general crypto questions. For live AI analysis with real-time market data and personalised insights, please add your OpenAI API key using the 'Change Key' button above.\n\nTry asking me about: Bitcoin, Ethereum, market cap, the Fear & Greed index, or whether to invest!";
+  if (ql.includes('bitcoin')||ql.includes('btc')) return "**Bitcoin (BTC)** is the world's first and largest cryptocurrency, created in 2009. It operates on a decentralised blockchain with a fixed supply of 21 million coins — often called 'digital gold'. Its price is highly volatile.\n\n⚠ Not financial advice. Crypto is high risk.";
+  if (ql.includes('ethereum')||ql.includes('eth')) return "**Ethereum (ETH)** is the second largest cryptocurrency and a programmable blockchain. Most DeFi platforms, NFTs, and many tokens are built on it. It switched to Proof of Stake in 2022 (The Merge).\n\n⚠ Not financial advice.";
+  if (ql.includes('fear')||ql.includes('greed')) return "The **Fear & Greed Index** measures sentiment 0–100:\n\n• 0–25 = Extreme Fear 🔴 (possible buy opportunity)\n• 25–45 = Fear 🟠\n• 45–55 = Neutral 🟡\n• 55–75 = Greed 🟢\n• 75–100 = Extreme Greed 🔥 (possible top)\n\nWarren Buffett: 'Be greedy when others are fearful.'";
+  if (ql.includes('market cap')) return "**Market cap** = current price × total supply.\n\nHigher market cap = more established, less volatile.\nSmall-cap coins can have huge gains but also massive losses.";
+  if (ql.includes('buy')||ql.includes('invest')) return "**Common strategies:**\n• Dollar Cost Averaging (DCA) — invest fixed amounts regularly\n• Only invest what you can afford to lose completely\n• Diversify across multiple coins\n\n⚠ Demo mode. Add your OpenAI key for live AI analysis with real market data.";
+  if (ql.includes('defi')) return "**DeFi (Decentralised Finance)** is financial services built on blockchains — no banks or middlemen. You can lend, borrow, trade, and earn interest using smart contracts.\n\nKey DeFi platforms: Uniswap, Aave, Compound, MakerDAO.";
+  return "I can answer general crypto questions in demo mode. Add your OpenAI API key for live analysis with real-time market data!\n\nTry asking about: Bitcoin, Ethereum, Fear & Greed Index, DeFi, or market cap.";
 }
 
-// ─── REFRESH ─────────────────────────────────────────────────
+// ─── DAY TRADING SIGNALS ─────────────────────────────────
+document.querySelectorAll('.st-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.st-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.signalType = btn.dataset.type;
+  });
+});
+
+document.getElementById('generateSignalsBtn').addEventListener('click', generateTradingSignals);
+
+async function generateTradingSignals() {
+  const btn = document.getElementById('generateSignalsBtn');
+  const btnText = document.getElementById('generateBtnText');
+  btn.disabled = true;
+  btnText.textContent = '⟳ Analysing market…';
+
+  const area = document.getElementById('signalsArea');
+  area.innerHTML = `<div class="signals-loading">
+    <div class="spinner"></div>
+    <div class="signals-loading-text">Scanning top 50 coins for ${state.signalType} signals…</div>
+  </div>`;
+
+  try {
+    // Fetch top 50 coins with all data needed
+    const coins = state.allMarkets.length >= 50
+      ? state.allMarkets.slice(0, 50)
+      : await fetchWithCache(`${COINGECKO}/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=50&page=1&sparkline=true&price_change_percentage=1h,24h,7d`);
+
+    // Calculate momentum scores
+    const scored = coins.map(c => {
+      const ch1h  = c.price_change_percentage_1h_in_currency  || 0;
+      const ch24h = c.price_change_percentage_24h             || 0;
+      const ch7d  = c.price_change_percentage_7d_in_currency  || 0;
+      const volRatio = c.total_volume / (c.market_cap || 1);
+
+      let score = 0;
+      if (state.signalType === 'momentum') {
+        score = (ch1h * 3) + (ch24h * 1.5) + (ch7d * 0.5) + (volRatio * 100);
+      } else if (state.signalType === 'breakout') {
+        score = Math.abs(ch24h) * 2 + (volRatio * 200);
+      } else { // dip
+        score = -ch24h * 2 - ch7d + (volRatio * 50);
+      }
+      return { ...c, score, ch1h, ch24h, ch7d, volRatio };
+    });
+
+    // Top movers for each signal type
+    const sorted  = [...scored].sort((a,b) => b.score - a.score);
+    const topCoins = sorted.slice(0, 8);
+
+    // Build context for GPT
+    const coinContext = topCoins.map((c,i) =>
+      `${i+1}. ${c.name} (${c.symbol.toUpperCase()}) | Price: $${c.current_price.toLocaleString()} | 1h: ${fmtPct(c.ch1h)} | 24h: ${fmtPct(c.ch24h)} | 7d: ${fmtPct(c.ch7d)} | Vol/MCap: ${(c.volRatio*100).toFixed(2)}% | Market Cap: ${fmt(c.market_cap)}`
+    ).join('\n');
+
+    const fngEl = document.querySelector('.fng-value');
+    const fng   = fngEl?.textContent || '—';
+
+    const signalTypeDesc = {
+      momentum: 'momentum-based (coins showing strong upward price and volume momentum)',
+      breakout: 'breakout-based (coins showing unusual volume spikes and large price moves)',
+      dip:      'dip-buying (coins that have dropped significantly but show signs of reversal)',
+    }[state.signalType];
+
+    const systemPrompt = `You are an aggressive day trading AI analyst. Your job is to provide ${signalTypeDesc} trading signals based on live market data. Be direct and specific. Always include risk levels.
+
+LIVE MARKET DATA (${new Date().toUTCString()}):
+Fear & Greed Index: ${fng}
+Top candidates by signal score:
+${coinContext}
+
+For each of the TOP 5 coins, respond with EXACTLY this JSON structure (return only valid JSON, no extra text):
+{
+  "signals": [
+    {
+      "name": "Bitcoin",
+      "symbol": "BTC",
+      "signal": "BUY",
+      "entry": "$95,000 - $96,000",
+      "timeframe": "2-8 hours",
+      "risk": "HIGH",
+      "reasoning": "Strong momentum with volume spike...",
+      "stopLoss": "$93,000",
+      "target": "$99,000",
+      "confidence": 72
+    }
+  ],
+  "marketSummary": "Overall market is showing...",
+  "disclaimer": "These signals are for informational purposes only..."
+}
+
+Signal must be one of: BUY, WATCH, AVOID
+Risk must be one of: HIGH, VERY HIGH, EXTREME
+Keep reasoning under 80 words per coin.`;
+
+    let signals;
+
+    if (state.demoMode || !state.openaiKey) {
+      // Demo signals based on actual data
+      signals = buildDemoSignals(topCoins);
+    } else {
+      try {
+        const reply = await callOpenAI([{ role: 'user', content: 'Generate trading signals now.' }], systemPrompt);
+        // Parse JSON from response
+        const jsonMatch = reply.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          signals = JSON.parse(jsonMatch[0]);
+          // Attach images from our coin data
+          signals.signals.forEach(sig => {
+            const coin = topCoins.find(c => c.symbol.toUpperCase() === sig.symbol.toUpperCase());
+            if (coin) { sig.image = coin.image; sig.currentPrice = coin.current_price; }
+          });
+        } else {
+          signals = buildDemoSignals(topCoins);
+        }
+      } catch(e) {
+        console.warn('Signal parsing error, using computed signals:', e.message);
+        signals = buildDemoSignals(topCoins);
+      }
+    }
+
+    state.lastSignals = signals;
+    renderSignals(signals, topCoins);
+    document.getElementById('tradingChatWrap').style.display = 'block';
+
+  } catch(e) {
+    if (e.message !== 'RATE_LIMITED') {
+      area.innerHTML = `<div class="signals-placeholder"><div class="signals-placeholder-icon">⚠️</div><div class="signals-placeholder-title">Error loading data</div><div class="signals-placeholder-desc">${e.message}</div></div>`;
+    }
+  }
+
+  btn.disabled = false;
+  btnText.textContent = '⚡ Refresh Signals';
+}
+
+function buildDemoSignals(topCoins) {
+  const sigType = state.signalType;
+  const signals = topCoins.slice(0, 5).map((c, i) => {
+    const ch24 = c.ch24h || c.price_change_percentage_24h || 0;
+    let signal, reasoning, confidence;
+
+    if (sigType === 'momentum') {
+      signal = ch24 > 5 ? 'BUY' : ch24 > 0 ? 'WATCH' : 'AVOID';
+      confidence = Math.min(85, Math.max(40, 55 + ch24 * 2));
+      reasoning = ch24 > 5
+        ? `Strong 24h momentum of ${fmtPct(ch24)} with elevated volume. Price action suggests continued upside pressure.`
+        : ch24 > 0
+        ? `Mild positive momentum. Volume not conclusive. Wait for clearer breakout above key resistance.`
+        : `Negative momentum. Not a suitable entry for momentum trade. Avoid until trend reverses.`;
+    } else if (sigType === 'breakout') {
+      signal = Math.abs(ch24) > 8 ? 'BUY' : Math.abs(ch24) > 3 ? 'WATCH' : 'AVOID';
+      confidence = Math.min(80, Math.max(35, 50 + Math.abs(ch24) * 1.5));
+      reasoning = `Volume-to-market-cap ratio of ${(c.volRatio*100).toFixed(2)}% indicates ${c.volRatio > 0.15 ? 'unusual activity and possible breakout' : 'normal trading activity'}.`;
+    } else {
+      signal = ch24 < -8 ? 'BUY' : ch24 < -3 ? 'WATCH' : 'AVOID';
+      confidence = Math.min(75, Math.max(30, 60 - ch24 * 1.5));
+      reasoning = ch24 < -8
+        ? `Significant dip of ${fmtPct(ch24)} may present oversold bounce opportunity. Watch for volume confirmation.`
+        : `Moderate pullback. Not deep enough for a high-conviction dip buy yet.`;
+    }
+
+    const price = c.current_price;
+    return {
+      name: c.name,
+      symbol: c.symbol.toUpperCase(),
+      image: c.image,
+      currentPrice: price,
+      signal,
+      entry: `$${(price * 0.99).toLocaleString('en-US',{maximumFractionDigits:2})} - $${(price * 1.005).toLocaleString('en-US',{maximumFractionDigits:2})}`,
+      timeframe: ['1-4 hours','2-8 hours','4-12 hours'][i % 3],
+      risk: ['HIGH','VERY HIGH','EXTREME'][Math.min(2, Math.floor(Math.abs(ch24)/5))],
+      stopLoss: `$${(price * 0.95).toLocaleString('en-US',{maximumFractionDigits:2})}`,
+      target: `$${(price * (1 + Math.abs(ch24)/100 * 2)).toLocaleString('en-US',{maximumFractionDigits:2})}`,
+      confidence: Math.round(confidence),
+      reasoning,
+    };
+  });
+
+  return {
+    signals,
+    marketSummary: `Showing computed ${state.signalType} signals based on live price data. Add your OpenAI API key for AI-enhanced signal analysis with deeper reasoning.`,
+    disclaimer: '⚠ These are algorithmic signals for informational purposes only. Crypto day trading is extremely high risk. Not financial advice.',
+  };
+}
+
+function renderSignals(data, topCoins) {
+  const area = document.getElementById('signalsArea');
+  const sigs = data.signals || [];
+  const buys  = sigs.filter(s => s.signal === 'BUY').length;
+  const watch = sigs.filter(s => s.signal === 'WATCH').length;
+  const avoid = sigs.filter(s => s.signal === 'AVOID').length;
+
+  let html = `
+    <div class="signals-summary">
+      <span class="sum-pill"><span class="sum-dot" style="background:var(--green)"></span> ${buys} BUY</span>
+      <span class="sum-pill"><span class="sum-dot" style="background:var(--yellow)"></span> ${watch} WATCH</span>
+      <span class="sum-pill"><span class="sum-dot" style="background:var(--red)"></span> ${avoid} AVOID</span>
+      <span class="sum-generated">Generated ${new Date().toLocaleTimeString()}</span>
+    </div>
+    <div class="signals-grid">`;
+
+  sigs.forEach(sig => {
+    const sigClass = sig.signal === 'BUY' ? 'sig-buy' : sig.signal === 'WATCH' ? 'sig-watch' : 'sig-avoid';
+    const riskClass = `signal-risk-${sig.risk.replace(' ','')}`;
+    const coin = topCoins.find(c => c.symbol.toUpperCase() === sig.symbol) || {};
+    const ch24 = coin.price_change_percentage_24h || 0;
+    html += `
+      <div class="signal-card ${sigClass}">
+        <div class="signal-header">
+          <div class="signal-coin">
+            ${sig.image ? `<img src="${sig.image}" alt="${sig.symbol}" class="signal-logo" onerror="this.style.display='none'">` : ''}
+            <div>
+              <div class="signal-coin-name">${sig.name}</div>
+              <div class="signal-coin-price">${fmt(sig.currentPrice)} <span class="coin-change ${pctClass(ch24)}" style="font-size:0.7rem">${fmtPct(ch24)}</span></div>
+            </div>
+          </div>
+          <div class="signal-badge">${sig.signal}</div>
+        </div>
+        <div class="signal-stats">
+          <div class="signal-stat">
+            <div class="signal-stat-label">Entry Zone</div>
+            <div class="signal-stat-val" style="font-size:0.75rem">${sig.entry}</div>
+          </div>
+          <div class="signal-stat">
+            <div class="signal-stat-label">Timeframe</div>
+            <div class="signal-stat-val" style="font-size:0.78rem">${sig.timeframe}</div>
+          </div>
+          <div class="signal-stat">
+            <div class="signal-stat-label">Stop Loss</div>
+            <div class="signal-stat-val down" style="font-size:0.75rem">${sig.stopLoss}</div>
+          </div>
+          <div class="signal-stat">
+            <div class="signal-stat-label">Target</div>
+            <div class="signal-stat-val up" style="font-size:0.75rem">${sig.target}</div>
+          </div>
+        </div>
+        <div class="signal-reason">${sig.reasoning}</div>
+        <div class="signal-meta">
+          <span class="signal-meta-pill ${riskClass}">Risk: ${sig.risk}</span>
+          <span class="signal-meta-pill">Confidence: ${sig.confidence}%</span>
+          <span class="signal-meta-pill">${state.signalType.charAt(0).toUpperCase()+state.signalType.slice(1)}</span>
+        </div>
+      </div>`;
+  });
+
+  html += `</div>
+    <div style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.2);border-radius:10px;padding:0.85rem 1rem;font-size:0.78rem;color:rgba(226,234,248,0.6);margin-top:0.5rem;line-height:1.55">
+      ${data.disclaimer || '⚠ These signals are for informational purposes only. Never trade with money you cannot afford to lose. Not financial advice.'}
+    </div>`;
+
+  if (data.marketSummary) {
+    html = `<div style="background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.2);border-radius:10px;padding:0.85rem 1rem;font-size:0.85rem;color:var(--text-dim);margin-bottom:1rem">
+      📊 <strong style="color:var(--text)">Market Summary:</strong> ${data.marketSummary}
+    </div>` + html;
+  }
+
+  area.innerHTML = html;
+}
+
+// Trading follow-up chat
+document.getElementById('tradingSendBtn').addEventListener('click', sendTradingChat);
+document.getElementById('tradingChatInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') sendTradingChat();
+});
+
+async function sendTradingChat() {
+  const input = document.getElementById('tradingChatInput');
+  const q = input.value.trim();
+  if (!q) return;
+  input.value = '';
+  addChatMsg('user', q, 'tradingChatMessages');
+  const typingId = addTypingIndicator('tradingChatMessages');
+  document.getElementById('tradingSendBtn').disabled = true;
+
+  let reply;
+  if (state.demoMode || !state.openaiKey) {
+    await new Promise(r => setTimeout(r, 900));
+    reply = `In demo mode I can't give real-time trading analysis. Add your OpenAI API key and I'll analyse these specific signals with deep market context.\n\nGeneral tip: Always use stop losses and never risk more than 1-2% of your portfolio on a single trade.`;
+  } else {
+    const signalContext = state.lastSignals
+      ? `\n\nCurrent signals generated:\n${JSON.stringify(state.lastSignals.signals?.map(s=>({name:s.name,signal:s.signal,reasoning:s.reasoning})), null, 2)}`
+      : '';
+    const marketContext = buildMarketContext();
+    const sys = `You are an aggressive day trading AI. Answer questions about the trading signals you just generated. Be specific and concise. Always remind about risk.${signalContext}${marketContext}`;
+    state.tradingChatHistory.push({ role: 'user', content: q });
+    try {
+      reply = await callOpenAI(state.tradingChatHistory.slice(-6), sys);
+      state.tradingChatHistory.push({ role: 'assistant', content: reply });
+    } catch(e) {
+      reply = `⚠ Error: ${e.message}`;
+    }
+  }
+
+  removeTypingIndicator(typingId);
+  addChatMsg('assistant', reply, 'tradingChatMessages');
+  document.getElementById('tradingSendBtn').disabled = false;
+}
+
+// ─── REFRESH ────────────────────────────────────────────
 document.getElementById('refreshBtn').addEventListener('click', () => {
   const btn = document.getElementById('refreshBtn');
   btn.classList.add('spinning');
-  Object.keys(CACHE).forEach(k => delete CACHE[k]);
+  clearCache();
   Promise.all([loadGlobalStats(), loadTopCoins()]).finally(() => {
     btn.classList.remove('spinning');
     document.getElementById('lastUpdated').textContent = 'Updated: ' + new Date().toLocaleTimeString();
@@ -712,24 +1202,12 @@ document.getElementById('refreshBtn').addEventListener('click', () => {
   });
 });
 
-// ─── INIT ────────────────────────────────────────────────────
+// ─── INIT ────────────────────────────────────────────────
 async function init() {
-  try {
-    await Promise.all([loadGlobalStats(), loadTopCoins()]);
-    document.getElementById('lastUpdated').textContent = 'Updated: ' + new Date().toLocaleTimeString();
-    // Auto-load chart on chart page visit
-    document.querySelector('[data-page="chart"]')?.addEventListener('click', () => {
-      if (!state.priceChart) loadPriceChart(state.currentCoin, state.currentDays);
-    });
-    // Auto-refresh portfolio when visiting
-    document.querySelector('[data-page="portfolio"]')?.addEventListener('click', renderPortfolio);
-  } catch(e) {
-    console.error('Init error:', e);
-  }
-
-  // Auto-refresh every 60s
+  await Promise.all([loadGlobalStats(), loadTopCoins()]);
+  document.getElementById('lastUpdated').textContent = 'Updated: ' + new Date().toLocaleTimeString();
   setInterval(() => {
-    Object.keys(CACHE).forEach(k => delete CACHE[k]);
+    clearCache();
     loadGlobalStats();
     loadTopCoins();
     document.getElementById('lastUpdated').textContent = 'Updated: ' + new Date().toLocaleTimeString();

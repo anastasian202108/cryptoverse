@@ -4,18 +4,31 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>CryptoVerse — Live Crypto Dashboard</title>
-  <meta name="description" content="Live cryptocurrency prices, charts, portfolio tracker and AI-powered market insights. Real-time data powered by CoinGecko."/>
+  <meta name="description" content="Live cryptocurrency prices, candlestick charts, portfolio tracker and AI-powered market insights with day trading signals."/>
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet"/>
+  <!-- Chart.js + Financial Plugin + Date Adapter -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-financial@0.2.1/dist/chartjs-chart-financial.min.js"></script>
   <link rel="stylesheet" href="style.css"/>
 </head>
 <body>
 
+  <!-- RATE LIMIT BANNER -->
+  <div class="rate-banner" id="rateBanner" style="display:none">
+    <span class="rate-icon">⏳</span>
+    <span id="rateMsg">API rate limited — retrying in <strong id="rateCountdown">60</strong>s</span>
+    <button class="rate-retry" id="rateRetryBtn">Retry Now</button>
+    <button class="rate-close" id="rateBannerClose">✕</button>
+  </div>
+
   <!-- TICKER BAR -->
   <div class="ticker-bar" id="tickerBar">
-    <div class="ticker-track" id="tickerTrack">Loading prices…</div>
+    <div class="ticker-track" id="tickerTrack">
+      <span class="ticker-skeleton"></span>
+    </div>
   </div>
 
   <!-- NAV -->
@@ -32,8 +45,8 @@
       <button class="nav-btn" data-page="ai">🤖 AI Insights</button>
     </div>
     <div class="nav-right">
-      <div class="live-dot"></div>
-      <span class="live-label">LIVE</span>
+      <div class="live-dot" id="liveDot"></div>
+      <span class="live-label" id="liveLabel">LIVE</span>
       <button class="hamburger" id="hamburger">☰</button>
     </div>
   </nav>
@@ -62,52 +75,60 @@
         <button class="refresh-btn" id="refreshBtn" title="Refresh">↻</button>
       </div>
 
-      <!-- GLOBAL STATS -->
+      <!-- GLOBAL STATS (with skeleton) -->
       <div class="stats-grid" id="globalStats">
-        <div class="stat-card" id="statMarketCap">
-          <div class="stat-label">Total Market Cap</div>
-          <div class="stat-value" id="globalMarketCap">—</div>
-          <div class="stat-change" id="globalMcChange">—</div>
+        <div class="stat-card skeleton-card" id="skStat1">
+          <div class="sk sk-label"></div><div class="sk sk-value"></div><div class="sk sk-small"></div>
         </div>
-        <div class="stat-card">
-          <div class="stat-label">24h Volume</div>
-          <div class="stat-value" id="globalVolume">—</div>
+        <div class="stat-card skeleton-card" id="skStat2">
+          <div class="sk sk-label"></div><div class="sk sk-value"></div>
         </div>
-        <div class="stat-card">
-          <div class="stat-label">BTC Dominance</div>
-          <div class="stat-value" id="btcDominance">—</div>
-          <div class="dominance-bar-wrap"><div class="dominance-bar" id="dominanceBar"></div></div>
+        <div class="stat-card skeleton-card" id="skStat3">
+          <div class="sk sk-label"></div><div class="sk sk-value"></div><div class="sk sk-bar"></div>
         </div>
-        <div class="stat-card">
-          <div class="stat-label">Fear & Greed Index</div>
-          <div class="fng-wrap">
-            <div class="fng-value" id="fngValue">—</div>
-            <div class="fng-label" id="fngLabel">—</div>
-          </div>
-          <div class="fng-bar-wrap">
-            <div class="fng-bar" id="fngBar"></div>
-          </div>
+        <div class="stat-card skeleton-card" id="skStat4">
+          <div class="sk sk-label"></div><div class="sk sk-value"></div><div class="sk sk-bar"></div>
         </div>
       </div>
 
-      <!-- TOP COINS -->
+      <!-- TOP COINS (with skeleton) -->
       <div class="section-header">
         <h2 class="section-title">Top Coins</h2>
         <button class="see-all-btn" data-page="markets">See All →</button>
       </div>
       <div class="top-coins-grid" id="topCoinsGrid">
-        <div class="loading-state">Loading coins…</div>
+        <!-- skeleton coin cards -->
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
       </div>
 
       <!-- GAINERS & LOSERS -->
       <div class="two-col">
         <div class="panel">
           <div class="panel-title">🚀 Top Gainers (24h)</div>
-          <div id="gainersListEl"></div>
+          <div id="gainersListEl">
+            <div class="sk-mover-row"><div class="sk sk-circle"></div><div style="flex:1"><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div><div class="sk sk-chip"></div></div>
+            <div class="sk-mover-row"><div class="sk sk-circle"></div><div style="flex:1"><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div><div class="sk sk-chip"></div></div>
+            <div class="sk-mover-row"><div class="sk sk-circle"></div><div style="flex:1"><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div><div class="sk sk-chip"></div></div>
+            <div class="sk-mover-row"><div class="sk sk-circle"></div><div style="flex:1"><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div><div class="sk sk-chip"></div></div>
+            <div class="sk-mover-row"><div class="sk sk-circle"></div><div style="flex:1"><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div><div class="sk sk-chip"></div></div>
+          </div>
         </div>
         <div class="panel">
           <div class="panel-title">📉 Top Losers (24h)</div>
-          <div id="losersListEl"></div>
+          <div id="losersListEl">
+            <div class="sk-mover-row"><div class="sk sk-circle"></div><div style="flex:1"><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div><div class="sk sk-chip"></div></div>
+            <div class="sk-mover-row"><div class="sk sk-circle"></div><div style="flex:1"><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div><div class="sk sk-chip"></div></div>
+            <div class="sk-mover-row"><div class="sk sk-circle"></div><div style="flex:1"><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div><div class="sk sk-chip"></div></div>
+            <div class="sk-mover-row"><div class="sk sk-circle"></div><div style="flex:1"><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div><div class="sk sk-chip"></div></div>
+            <div class="sk-mover-row"><div class="sk sk-circle"></div><div style="flex:1"><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div><div class="sk sk-chip"></div></div>
+          </div>
         </div>
       </div>
 
@@ -129,22 +150,22 @@
           <button class="mf-btn" data-sort="current_price">Price</button>
         </div>
       </div>
-      <div class="market-table-wrap">
+      <div class="market-table-wrap" id="marketTableWrap">
         <table class="market-table" id="marketTable">
           <thead>
             <tr>
-              <th>#</th>
-              <th>Coin</th>
-              <th>Price</th>
-              <th>24h %</th>
-              <th>7d %</th>
-              <th>Market Cap</th>
-              <th>Volume (24h)</th>
-              <th>7d Chart</th>
+              <th>#</th><th>Coin</th><th>Price</th><th>24h %</th>
+              <th>7d %</th><th>Market Cap</th><th>Volume (24h)</th><th>7d Chart</th>
             </tr>
           </thead>
           <tbody id="marketTableBody">
-            <tr><td colspan="8" class="loading-cell">Loading market data…</td></tr>
+            <!-- skeleton rows -->
+            <tr class="sk-row"><td><div class="sk sk-tiny w20"></div></td><td><div class="sk-coin-cell"><div class="sk sk-circle"></div><div><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-spark"></div></td></tr>
+            <tr class="sk-row"><td><div class="sk sk-tiny w20"></div></td><td><div class="sk-coin-cell"><div class="sk sk-circle"></div><div><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-spark"></div></td></tr>
+            <tr class="sk-row"><td><div class="sk sk-tiny w20"></div></td><td><div class="sk-coin-cell"><div class="sk sk-circle"></div><div><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-spark"></div></td></tr>
+            <tr class="sk-row"><td><div class="sk sk-tiny w20"></div></td><td><div class="sk-coin-cell"><div class="sk sk-circle"></div><div><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-spark"></div></td></tr>
+            <tr class="sk-row"><td><div class="sk sk-tiny w20"></div></td><td><div class="sk-coin-cell"><div class="sk sk-circle"></div><div><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-spark"></div></td></tr>
+            <tr class="sk-row"><td><div class="sk sk-tiny w20"></div></td><td><div class="sk-coin-cell"><div class="sk sk-circle"></div><div><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-spark"></div></td></tr>
           </tbody>
         </table>
       </div>
@@ -155,28 +176,31 @@
   <div class="page" id="page-chart">
     <div class="page-inner">
       <div class="chart-controls-top">
-        <div class="coin-selector-wrap">
-          <select id="coinSelect" class="coin-select">
-            <option value="bitcoin">Bitcoin (BTC)</option>
-            <option value="ethereum">Ethereum (ETH)</option>
-            <option value="binancecoin">BNB</option>
-            <option value="solana">Solana (SOL)</option>
-            <option value="cardano">Cardano (ADA)</option>
-            <option value="ripple">XRP</option>
-            <option value="dogecoin">Dogecoin (DOGE)</option>
-            <option value="polkadot">Polkadot (DOT)</option>
-            <option value="avalanche-2">Avalanche (AVAX)</option>
-            <option value="chainlink">Chainlink (LINK)</option>
-            <option value="matic-network">Polygon (MATIC)</option>
-            <option value="shiba-inu">Shiba Inu (SHIB)</option>
-          </select>
-        </div>
+        <select id="coinSelect" class="coin-select">
+          <option value="bitcoin">Bitcoin (BTC)</option>
+          <option value="ethereum">Ethereum (ETH)</option>
+          <option value="binancecoin">BNB</option>
+          <option value="solana">Solana (SOL)</option>
+          <option value="cardano">Cardano (ADA)</option>
+          <option value="ripple">XRP</option>
+          <option value="dogecoin">Dogecoin (DOGE)</option>
+          <option value="polkadot">Polkadot (DOT)</option>
+          <option value="avalanche-2">Avalanche (AVAX)</option>
+          <option value="chainlink">Chainlink (LINK)</option>
+          <option value="matic-network">Polygon (MATIC)</option>
+          <option value="shiba-inu">Shiba Inu (SHIB)</option>
+        </select>
         <div class="time-range-btns" id="timeRangeBtns">
           <button class="tr-btn" data-days="1">1D</button>
           <button class="tr-btn active" data-days="7">7D</button>
           <button class="tr-btn" data-days="30">1M</button>
           <button class="tr-btn" data-days="90">3M</button>
           <button class="tr-btn" data-days="365">1Y</button>
+        </div>
+        <!-- Chart type toggle -->
+        <div class="chart-type-toggle" id="chartTypeToggle">
+          <button class="ct-btn active" data-type="line" title="Line Chart">📈 Line</button>
+          <button class="ct-btn" data-type="candlestick" title="Candlestick Chart">🕯 Candles</button>
         </div>
       </div>
 
@@ -189,10 +213,22 @@
 
       <div class="chart-wrap">
         <canvas id="priceChart"></canvas>
-        <div class="chart-loading" id="chartLoading">Loading chart…</div>
+        <div class="chart-loading" id="chartLoading">
+          <div class="chart-loading-inner">
+            <div class="spinner"></div>
+            <span>Loading chart data…</span>
+          </div>
+        </div>
       </div>
 
-      <div class="chart-stats" id="chartStats"></div>
+      <div class="chart-stats" id="chartStats">
+        <div class="cs-card skeleton-card"><div class="sk sk-label"></div><div class="sk sk-value2"></div></div>
+        <div class="cs-card skeleton-card"><div class="sk sk-label"></div><div class="sk sk-value2"></div></div>
+        <div class="cs-card skeleton-card"><div class="sk sk-label"></div><div class="sk sk-value2"></div></div>
+        <div class="cs-card skeleton-card"><div class="sk sk-label"></div><div class="sk sk-value2"></div></div>
+        <div class="cs-card skeleton-card"><div class="sk sk-label"></div><div class="sk sk-value2"></div></div>
+        <div class="cs-card skeleton-card"><div class="sk sk-label"></div><div class="sk sk-value2"></div></div>
+      </div>
     </div>
   </div>
 
@@ -234,6 +270,16 @@
         </div>
       </div>
 
+      <!-- Portfolio Value History Chart -->
+      <div class="portfolio-history-wrap" id="portfolioHistoryWrap" style="display:none">
+        <div class="panel">
+          <div class="panel-title">📊 Portfolio Value History</div>
+          <div class="history-chart-wrap">
+            <canvas id="portfolioHistoryChart"></canvas>
+          </div>
+        </div>
+      </div>
+
       <div class="portfolio-body">
         <div class="portfolio-list-wrap">
           <div class="panel-title">Holdings</div>
@@ -257,10 +303,11 @@
         <p>Ask anything about crypto — powered by ChatGPT</p>
       </div>
 
+      <!-- Key Setup -->
       <div class="ai-key-wrap" id="aiKeyWrap">
         <div class="ai-key-card">
           <div class="ai-key-title">🔑 Enter your OpenAI API Key</div>
-          <p class="ai-key-desc">Your key is stored only in your browser and never sent anywhere except OpenAI.</p>
+          <p class="ai-key-desc">Your key is stored only in your browser and never sent anywhere except OpenAI directly.</p>
           <div class="ai-key-row">
             <input type="password" id="aiKeyInput" class="search-input" placeholder="sk-…" style="flex:1"/>
             <button class="btn-primary" id="saveKeyBtn">Save Key</button>
@@ -269,39 +316,95 @@
         </div>
       </div>
 
+      <!-- AI Chat + Day Trading Tabs -->
       <div class="ai-chat-wrap" id="aiChatWrap" style="display:none">
-        <div class="ai-context-bar">
-          <span class="ai-context-label">📡 Live context included:</span>
-          <span class="ai-context-pills">
-            <span class="ctx-pill">BTC Price</span>
-            <span class="ctx-pill">Market Cap</span>
-            <span class="ctx-pill">Fear & Greed</span>
-            <span class="ctx-pill">Top Movers</span>
-          </span>
-          <button class="change-key-btn" id="changeKeyBtn">Change Key</button>
+
+        <!-- Tab switcher -->
+        <div class="ai-tabs">
+          <button class="ai-tab active" id="tabChat" data-tab="chat">💬 Ask AI</button>
+          <button class="ai-tab" id="tabTrading" data-tab="trading">⚡ Day Trading Signals</button>
+          <button class="change-key-btn" id="changeKeyBtn" style="margin-left:auto">Change Key</button>
         </div>
 
-        <div class="chat-messages" id="chatMessages">
-          <div class="chat-msg assistant">
-            <div class="msg-avatar">◈</div>
-            <div class="msg-bubble">
-              Hello! I'm your AI crypto analyst. I have access to today's live market data including Bitcoin's price, total market cap, fear & greed index, and top movers. Ask me anything!
+        <!-- ── CHAT TAB ── -->
+        <div class="ai-tab-content active" id="tabContentChat">
+          <div class="ai-context-bar">
+            <span class="ai-context-label">📡 Live context:</span>
+            <span class="ai-context-pills">
+              <span class="ctx-pill">BTC Price</span>
+              <span class="ctx-pill">Market Cap</span>
+              <span class="ctx-pill">Fear & Greed</span>
+              <span class="ctx-pill">Top Movers</span>
+            </span>
+          </div>
+
+          <div class="chat-messages" id="chatMessages">
+            <div class="chat-msg assistant">
+              <div class="msg-avatar">◈</div>
+              <div class="msg-bubble">
+                Hello! I'm your AI crypto analyst. I have access to today's live market data including prices, market cap, fear &amp; greed index, and top movers. Ask me anything!
+              </div>
             </div>
+          </div>
+
+          <div class="chat-suggestions" id="chatSuggestions">
+            <button class="suggestion-btn" data-q="What is Bitcoin and should I invest in it?">What is Bitcoin?</button>
+            <button class="suggestion-btn" data-q="Explain what the Fear & Greed index means and what today's value tells us">Fear & Greed explained</button>
+            <button class="suggestion-btn" data-q="What are the top gaining coins today and why might they be rising?">Top gainers analysis</button>
+            <button class="suggestion-btn" data-q="Is now a good time to buy crypto based on current market conditions?">Good time to buy?</button>
+            <button class="suggestion-btn" data-q="What is the difference between Bitcoin and Ethereum?">BTC vs ETH</button>
+            <button class="suggestion-btn" data-q="Explain DeFi and how it works">What is DeFi?</button>
+          </div>
+
+          <div class="chat-input-wrap">
+            <input type="text" id="chatInput" class="chat-input" placeholder="Ask about crypto markets…" autocomplete="off"/>
+            <button class="send-btn" id="sendBtn">↑</button>
           </div>
         </div>
 
-        <div class="chat-suggestions" id="chatSuggestions">
-          <button class="suggestion-btn" data-q="What is Bitcoin and should I invest in it?">What is Bitcoin?</button>
-          <button class="suggestion-btn" data-q="Explain what the Fear & Greed index means and what today's value tells us">Fear & Greed explained</button>
-          <button class="suggestion-btn" data-q="What are the top gaining coins today and why might they be rising?">Why are top coins rising?</button>
-          <button class="suggestion-btn" data-q="Is now a good time to buy crypto based on current market conditions?">Is now a good time to buy?</button>
-          <button class="suggestion-btn" data-q="Explain crypto market cap and why it matters">What is market cap?</button>
-          <button class="suggestion-btn" data-q="What is the difference between Bitcoin and Ethereum?">BTC vs ETH</button>
-        </div>
+        <!-- ── DAY TRADING TAB ── -->
+        <div class="ai-tab-content" id="tabContentTrading">
 
-        <div class="chat-input-wrap">
-          <input type="text" id="chatInput" class="chat-input" placeholder="Ask about crypto markets…" autocomplete="off"/>
-          <button class="send-btn" id="sendBtn">↑</button>
+          <div class="trading-disclaimer">
+            <div class="disclaimer-icon">⚠️</div>
+            <div class="disclaimer-text">
+              <strong>High Risk Warning.</strong> Day trading cryptocurrency is extremely risky. These AI signals are for informational and entertainment purposes only. You can lose your entire investment. Never trade with money you cannot afford to lose. This is <strong>NOT financial advice</strong>.
+            </div>
+          </div>
+
+          <div class="trading-controls">
+            <div class="trading-controls-left">
+              <div class="trading-filter-label">Signal type:</div>
+              <div class="signal-type-btns">
+                <button class="st-btn active" data-type="momentum">🚀 Momentum</button>
+                <button class="st-btn" data-type="breakout">💥 Breakout</button>
+                <button class="st-btn" data-type="dip">📉 Dip Buys</button>
+              </div>
+            </div>
+            <button class="btn-generate" id="generateSignalsBtn">
+              <span id="generateBtnText">⚡ Generate Signals</span>
+            </button>
+          </div>
+
+          <div id="signalsArea">
+            <div class="signals-placeholder">
+              <div class="signals-placeholder-icon">⚡</div>
+              <div class="signals-placeholder-title">Real-Time Trading Signals</div>
+              <div class="signals-placeholder-desc">
+                Click "Generate Signals" to analyse live market data and get AI-powered short-term trading ideas based on momentum, volume spikes, and price action.
+              </div>
+            </div>
+          </div>
+
+          <div class="trading-chat-wrap" id="tradingChatWrap" style="display:none">
+            <div class="panel-title" style="margin-bottom:0.75rem">💬 Ask about these signals</div>
+            <div class="chat-input-wrap">
+              <input type="text" id="tradingChatInput" class="chat-input" placeholder="e.g. Why is SOL bullish right now?"/>
+              <button class="send-btn" id="tradingSendBtn">↑</button>
+            </div>
+            <div class="chat-messages" id="tradingChatMessages" style="margin-top:0.75rem;min-height:120px"></div>
+          </div>
+
         </div>
       </div>
 
