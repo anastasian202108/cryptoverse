@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>CryptoVerse — Live Crypto Dashboard</title>
+  <meta name="description" content="Live cryptocurrency prices, charts, portfolio tracker and AI-powered market insights. Real-time data powered by CoinGecko."/>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet"/>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+
+  <!-- TICKER BAR -->
+  <div class="ticker-bar" id="tickerBar">
+    <div class="ticker-track" id="tickerTrack">Loading prices…</div>
+  </div>
+
+  <!-- NAV -->
+  <nav id="mainNav">
+    <div class="nav-logo">
+      <span class="logo-icon">◈</span>
+      <span class="logo-text">Crypto<span class="logo-accent">Verse</span></span>
+    </div>
+    <div class="nav-links">
+      <button class="nav-btn active" data-page="dashboard">📊 Dashboard</button>
+      <button class="nav-btn" data-page="markets">🌐 Markets</button>
+      <button class="nav-btn" data-page="chart">📈 Chart</button>
+      <button class="nav-btn" data-page="portfolio">💼 Portfolio</button>
+      <button class="nav-btn" data-page="ai">🤖 AI Insights</button>
+    </div>
+    <div class="nav-right">
+      <div class="live-dot"></div>
+      <span class="live-label">LIVE</span>
+      <button class="hamburger" id="hamburger">☰</button>
+    </div>
+  </nav>
+
+  <!-- MOBILE MENU -->
+  <div class="mobile-menu" id="mobileMenu">
+    <button class="nav-btn" data-page="dashboard">📊 Dashboard</button>
+    <button class="nav-btn" data-page="markets">🌐 Markets</button>
+    <button class="nav-btn" data-page="chart">📈 Chart</button>
+    <button class="nav-btn" data-page="portfolio">💼 Portfolio</button>
+    <button class="nav-btn" data-page="ai">🤖 AI Insights</button>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast"></div>
+
+  <!-- ══════════════ DASHBOARD ══════════════ -->
+  <div class="page active" id="page-dashboard">
+    <div class="page-inner">
+
+      <div class="dash-header">
+        <div>
+          <h1 class="dash-title">Market Overview</h1>
+          <p class="dash-sub" id="lastUpdated">Fetching live data…</p>
+        </div>
+        <button class="refresh-btn" id="refreshBtn" title="Refresh">↻</button>
+      </div>
+
+      <!-- GLOBAL STATS -->
+      <div class="stats-grid" id="globalStats">
+        <div class="stat-card" id="statMarketCap">
+          <div class="stat-label">Total Market Cap</div>
+          <div class="stat-value" id="globalMarketCap">—</div>
+          <div class="stat-change" id="globalMcChange">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">24h Volume</div>
+          <div class="stat-value" id="globalVolume">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">BTC Dominance</div>
+          <div class="stat-value" id="btcDominance">—</div>
+          <div class="dominance-bar-wrap"><div class="dominance-bar" id="dominanceBar"></div></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Fear & Greed Index</div>
+          <div class="fng-wrap">
+            <div class="fng-value" id="fngValue">—</div>
+            <div class="fng-label" id="fngLabel">—</div>
+          </div>
+          <div class="fng-bar-wrap">
+            <div class="fng-bar" id="fngBar"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TOP COINS -->
+      <div class="section-header">
+        <h2 class="section-title">Top Coins</h2>
+        <button class="see-all-btn" data-page="markets">See All →</button>
+      </div>
+      <div class="top-coins-grid" id="topCoinsGrid">
+        <div class="loading-state">Loading coins…</div>
+      </div>
+
+      <!-- GAINERS & LOSERS -->
+      <div class="two-col">
+        <div class="panel">
+          <div class="panel-title">🚀 Top Gainers (24h)</div>
+          <div id="gainersListEl"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-title">📉 Top Losers (24h)</div>
+          <div id="losersListEl"></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ══════════════ MARKETS ══════════════ -->
+  <div class="page" id="page-markets">
+    <div class="page-inner">
+      <div class="page-header">
+        <h1>🌐 Markets</h1>
+        <p>Live prices for top 100 cryptocurrencies</p>
+      </div>
+      <div class="markets-toolbar">
+        <input type="text" id="marketSearch" class="search-input" placeholder="🔍  Search coins…"/>
+        <div class="market-filters" id="marketFilters">
+          <button class="mf-btn active" data-sort="market_cap">Market Cap</button>
+          <button class="mf-btn" data-sort="price_change_percentage_24h">24h %</button>
+          <button class="mf-btn" data-sort="current_price">Price</button>
+        </div>
+      </div>
+      <div class="market-table-wrap">
+        <table class="market-table" id="marketTable">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Coin</th>
+              <th>Price</th>
+              <th>24h %</th>
+              <th>7d %</th>
+              <th>Market Cap</th>
+              <th>Volume (24h)</th>
+              <th>7d Chart</th>
+            </tr>
+          </thead>
+          <tbody id="marketTableBody">
+            <tr><td colspan="8" class="loading-cell">Loading market data…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ CHART ══════════════ -->
+  <div class="page" id="page-chart">
+    <div class="page-inner">
+      <div class="chart-controls-top">
+        <div class="coin-selector-wrap">
+          <select id="coinSelect" class="coin-select">
+            <option value="bitcoin">Bitcoin (BTC)</option>
+            <option value="ethereum">Ethereum (ETH)</option>
+            <option value="binancecoin">BNB</option>
+            <option value="solana">Solana (SOL)</option>
+            <option value="cardano">Cardano (ADA)</option>
+            <option value="ripple">XRP</option>
+            <option value="dogecoin">Dogecoin (DOGE)</option>
+            <option value="polkadot">Polkadot (DOT)</option>
+            <option value="avalanche-2">Avalanche (AVAX)</option>
+            <option value="chainlink">Chainlink (LINK)</option>
+            <option value="matic-network">Polygon (MATIC)</option>
+            <option value="shiba-inu">Shiba Inu (SHIB)</option>
+          </select>
+        </div>
+        <div class="time-range-btns" id="timeRangeBtns">
+          <button class="tr-btn" data-days="1">1D</button>
+          <button class="tr-btn active" data-days="7">7D</button>
+          <button class="tr-btn" data-days="30">1M</button>
+          <button class="tr-btn" data-days="90">3M</button>
+          <button class="tr-btn" data-days="365">1Y</button>
+        </div>
+      </div>
+
+      <div class="chart-coin-info" id="chartCoinInfo">
+        <div class="cci-logo" id="cciLogo"></div>
+        <div class="cci-name" id="cciName">Bitcoin</div>
+        <div class="cci-price" id="cciPrice">—</div>
+        <div class="cci-change" id="cciChange">—</div>
+      </div>
+
+      <div class="chart-wrap">
+        <canvas id="priceChart"></canvas>
+        <div class="chart-loading" id="chartLoading">Loading chart…</div>
+      </div>
+
+      <div class="chart-stats" id="chartStats"></div>
+    </div>
+  </div>
+
+  <!-- ══════════════ PORTFOLIO ══════════════ -->
+  <div class="page" id="page-portfolio">
+    <div class="page-inner">
+      <div class="page-header">
+        <h1>💼 My Portfolio</h1>
+        <p>Track your holdings — saved locally in your browser</p>
+      </div>
+
+      <div class="portfolio-top">
+        <div class="portfolio-total-card">
+          <div class="pt-label">Total Value</div>
+          <div class="pt-value" id="portfolioTotal">$0.00</div>
+          <div class="pt-pnl" id="portfolioPnl"></div>
+        </div>
+        <div class="portfolio-add-card">
+          <div class="panel-title">+ Add Holding</div>
+          <div class="add-form">
+            <select id="addCoinSelect" class="coin-select">
+              <option value="bitcoin">Bitcoin (BTC)</option>
+              <option value="ethereum">Ethereum (ETH)</option>
+              <option value="binancecoin">BNB</option>
+              <option value="solana">Solana (SOL)</option>
+              <option value="cardano">Cardano (ADA)</option>
+              <option value="ripple">XRP</option>
+              <option value="dogecoin">Dogecoin (DOGE)</option>
+              <option value="polkadot">Polkadot (DOT)</option>
+              <option value="avalanche-2">Avalanche (AVAX)</option>
+              <option value="chainlink">Chainlink (LINK)</option>
+              <option value="matic-network">Polygon (MATIC)</option>
+              <option value="shiba-inu">Shiba Inu (SHIB)</option>
+            </select>
+            <input type="number" id="addAmount" class="add-input" placeholder="Amount (e.g. 0.5)" step="any" min="0"/>
+            <input type="number" id="addBuyPrice" class="add-input" placeholder="Buy price in USD" step="any" min="0"/>
+            <button class="btn-primary" id="addHoldingBtn">Add +</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="portfolio-body">
+        <div class="portfolio-list-wrap">
+          <div class="panel-title">Holdings</div>
+          <div id="portfolioList"><div class="empty-state">No holdings yet. Add your first coin above!</div></div>
+        </div>
+        <div class="portfolio-chart-wrap">
+          <div class="panel-title">Allocation</div>
+          <canvas id="portfolioPieChart"></canvas>
+          <div id="portfolioLegend" class="portfolio-legend"></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ══════════════ AI INSIGHTS ══════════════ -->
+  <div class="page" id="page-ai">
+    <div class="page-inner">
+      <div class="page-header">
+        <h1>🤖 AI Market Insights</h1>
+        <p>Ask anything about crypto — powered by ChatGPT</p>
+      </div>
+
+      <div class="ai-key-wrap" id="aiKeyWrap">
+        <div class="ai-key-card">
+          <div class="ai-key-title">🔑 Enter your OpenAI API Key</div>
+          <p class="ai-key-desc">Your key is stored only in your browser and never sent anywhere except OpenAI.</p>
+          <div class="ai-key-row">
+            <input type="password" id="aiKeyInput" class="search-input" placeholder="sk-…" style="flex:1"/>
+            <button class="btn-primary" id="saveKeyBtn">Save Key</button>
+          </div>
+          <button class="skip-btn" id="skipKeyBtn">Skip — use demo mode</button>
+        </div>
+      </div>
+
+      <div class="ai-chat-wrap" id="aiChatWrap" style="display:none">
+        <div class="ai-context-bar">
+          <span class="ai-context-label">📡 Live context included:</span>
+          <span class="ai-context-pills">
+            <span class="ctx-pill">BTC Price</span>
+            <span class="ctx-pill">Market Cap</span>
+            <span class="ctx-pill">Fear & Greed</span>
+            <span class="ctx-pill">Top Movers</span>
+          </span>
+          <button class="change-key-btn" id="changeKeyBtn">Change Key</button>
+        </div>
+
+        <div class="chat-messages" id="chatMessages">
+          <div class="chat-msg assistant">
+            <div class="msg-avatar">◈</div>
+            <div class="msg-bubble">
+              Hello! I'm your AI crypto analyst. I have access to today's live market data including Bitcoin's price, total market cap, fear & greed index, and top movers. Ask me anything!
+            </div>
+          </div>
+        </div>
+
+        <div class="chat-suggestions" id="chatSuggestions">
+          <button class="suggestion-btn" data-q="What is Bitcoin and should I invest in it?">What is Bitcoin?</button>
+          <button class="suggestion-btn" data-q="Explain what the Fear & Greed index means and what today's value tells us">Fear & Greed explained</button>
+          <button class="suggestion-btn" data-q="What are the top gaining coins today and why might they be rising?">Why are top coins rising?</button>
+          <button class="suggestion-btn" data-q="Is now a good time to buy crypto based on current market conditions?">Is now a good time to buy?</button>
+          <button class="suggestion-btn" data-q="Explain crypto market cap and why it matters">What is market cap?</button>
+          <button class="suggestion-btn" data-q="What is the difference between Bitcoin and Ethereum?">BTC vs ETH</button>
+        </div>
+
+        <div class="chat-input-wrap">
+          <input type="text" id="chatInput" class="chat-input" placeholder="Ask about crypto markets…" autocomplete="off"/>
+          <button class="send-btn" id="sendBtn">↑</button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
