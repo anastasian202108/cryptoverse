@@ -108,6 +108,20 @@
         <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
       </div>
 
+      <!-- TOP STOCKS -->
+      <div class="section-header" style="margin-top:2rem">
+        <h2 class="section-title">Top Stocks</h2>
+        <button class="see-all-btn" id="dashStocksSeeAll" data-page="markets">See All →</button>
+      </div>
+      <div class="top-coins-grid" id="topStocksGrid">
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
+        <div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>
+      </div>
+
       <!-- GAINERS & LOSERS -->
       <div class="two-col">
         <div class="panel">
@@ -142,6 +156,12 @@
         <h1>🌐 Markets</h1>
         <p>Live prices for top 100 cryptocurrencies</p>
       </div>
+      <!-- Market mode tabs -->
+      <div class="market-mode-tabs" id="marketModeTabs">
+        <button class="mmt-btn active" data-mode="crypto">🪙 Crypto</button>
+        <button class="mmt-btn" data-mode="stocks">📈 Stocks</button>
+      </div>
+
       <div class="markets-toolbar">
         <input type="text" id="marketSearch" class="search-input" placeholder="🔍  Search coins…"/>
         <div class="market-filters" id="marketFilters">
@@ -175,6 +195,12 @@
   <!-- ══════════════ CHART ══════════════ -->
   <div class="page" id="page-chart">
     <div class="page-inner">
+      <!-- Chart asset mode -->
+      <div class="chart-asset-tabs" id="chartAssetTabs">
+        <button class="cat2-btn active" data-asset="crypto">🪙 Crypto</button>
+        <button class="cat2-btn" data-asset="stocks">📈 Stocks</button>
+      </div>
+
       <div class="chart-controls-top">
         <select id="coinSelect" class="coin-select">
           <option value="bitcoin">Bitcoin (BTC)</option>
@@ -189,6 +215,27 @@
           <option value="chainlink">Chainlink (LINK)</option>
           <option value="matic-network">Polygon (MATIC)</option>
           <option value="shiba-inu">Shiba Inu (SHIB)</option>
+        </select>
+        <!-- Stock selector (hidden by default) -->
+        <select id="stockSelect" class="coin-select" style="display:none">
+          <option value="AAPL">Apple (AAPL)</option>
+          <option value="MSFT">Microsoft (MSFT)</option>
+          <option value="GOOGL">Alphabet (GOOGL)</option>
+          <option value="AMZN">Amazon (AMZN)</option>
+          <option value="NVDA">NVIDIA (NVDA)</option>
+          <option value="TSLA">Tesla (TSLA)</option>
+          <option value="META">Meta (META)</option>
+          <option value="NFLX">Netflix (NFLX)</option>
+          <option value="AMD">AMD</option>
+          <option value="JPM">JPMorgan (JPM)</option>
+          <option value="V">Visa (V)</option>
+          <option value="MA">Mastercard (MA)</option>
+          <option value="DIS">Disney (DIS)</option>
+          <option value="PYPL">PayPal (PYPL)</option>
+          <option value="COIN">Coinbase (COIN)</option>
+          <option value="UBER">Uber (UBER)</option>
+          <option value="SBUX">Starbucks (SBUX)</option>
+          <option value="GME">GameStop (GME)</option>
         </select>
         <div class="time-range-btns" id="timeRangeBtns">
           <button class="tr-btn" data-days="1">1D</button>

@@ -3,9 +3,35 @@
 // ─── CONFIG ─────────────────────────────────────────────
 const COINGECKO  = 'https://api.coingecko.com/api/v3';
 const FNG_API    = 'https://api.alternative.me/fng/?limit=1';
+const FINNHUB    = 'https://finnhub.io/api/v1';
+const FINNHUB_KEY = 'd8p663pr01qp954vfhhgd8p663pr01qp954vfhi0';
 const REFRESH_MS = 60000;
 const CACHE      = {};
 const CACHE_TTL  = 45000;
+
+// Pre-defined stocks with company metadata
+const STOCKS = [
+  { symbol:'AAPL',  name:'Apple',       domain:'apple.com',       sector:'Technology' },
+  { symbol:'MSFT',  name:'Microsoft',   domain:'microsoft.com',   sector:'Technology' },
+  { symbol:'GOOGL', name:'Alphabet',    domain:'google.com',      sector:'Technology' },
+  { symbol:'AMZN',  name:'Amazon',      domain:'amazon.com',      sector:'Consumer' },
+  { symbol:'NVDA',  name:'NVIDIA',      domain:'nvidia.com',      sector:'Technology' },
+  { symbol:'TSLA',  name:'Tesla',       domain:'tesla.com',       sector:'Auto' },
+  { symbol:'META',  name:'Meta',        domain:'meta.com',        sector:'Technology' },
+  { symbol:'NFLX',  name:'Netflix',     domain:'netflix.com',     sector:'Media' },
+  { symbol:'AMD',   name:'AMD',         domain:'amd.com',         sector:'Technology' },
+  { symbol:'JPM',   name:'JPMorgan',    domain:'jpmorganchase.com',sector:'Finance' },
+  { symbol:'V',     name:'Visa',        domain:'visa.com',        sector:'Finance' },
+  { symbol:'MA',    name:'Mastercard',  domain:'mastercard.com',  sector:'Finance' },
+  { symbol:'DIS',   name:'Disney',      domain:'thewaltdisneycompany.com', sector:'Media' },
+  { symbol:'PYPL',  name:'PayPal',      domain:'paypal.com',      sector:'Finance' },
+  { symbol:'COIN',  name:'Coinbase',    domain:'coinbase.com',    sector:'Finance' },
+  { symbol:'UBER',  name:'Uber',        domain:'uber.com',        sector:'Transport' },
+  { symbol:'SBUX',  name:'Starbucks',   domain:'starbucks.com',   sector:'Consumer' },
+  { symbol:'GME',   name:'GameStop',    domain:'gamestop.com',    sector:'Retail' },
+  { symbol:'INTC',  name:'Intel',       domain:'intel.com',       sector:'Technology' },
+  { symbol:'BAC',   name:'Bank of America', domain:'bankofamerica.com', sector:'Finance' },
+];
 
 // ─── STATE ──────────────────────────────────────────────
 const state = {
@@ -336,9 +362,13 @@ function drawSparkline(canvas, prices, isUp) {
 
 document.getElementById('marketSearch').addEventListener('input', e => {
   const q = e.target.value.toLowerCase();
-  renderMarketTable(state.allMarkets.filter(c =>
-    c.name.toLowerCase().includes(q) || c.symbol.toLowerCase().includes(q)
-  ));
+  if (state.marketMode === 'stocks') {
+    filterStockTable(q);
+  } else {
+    renderMarketTable(state.allMarkets.filter(c =>
+      c.name.toLowerCase().includes(q) || c.symbol.toLowerCase().includes(q)
+    ));
+  }
 });
 
 document.querySelectorAll('.mf-btn').forEach(btn => {
@@ -1202,10 +1232,321 @@ document.getElementById('refreshBtn').addEventListener('click', () => {
   });
 });
 
+// ─── STOCKS ──────────────────────────────────────────────
+// Asset mode: 'crypto' or 'stocks'
+state.assetMode = 'crypto';
+state.marketMode = 'crypto';
+state.stockQuotes = {};   // cached quotes keyed by symbol
+state.currentStock = 'AAPL';
+
+function stockLogoUrl(domain) {
+  return `https://logo.clearbit.com/${domain}`;
+}
+
+function stockLogoEl(stock) {
+  return `<div class="stock-logo-wrap">
+    <img src="${stockLogoUrl(stock.domain)}" alt="${stock.symbol}"
+      onerror="this.parentElement.textContent='${stock.symbol.slice(0,4)}'">
+  </div>`;
+}
+
+async function fetchStockQuote(symbol) {
+  return fetchWithCache(`${FINNHUB}/quote?symbol=${symbol}&token=${FINNHUB_KEY}`, 60000);
+}
+
+async function fetchStockCandles(symbol, resolution, fromTs, toTs) {
+  return fetchWithCache(
+    `${FINNHUB}/stock/candle?symbol=${symbol}&resolution=${resolution}&from=${fromTs}&to=${toTs}&token=${FINNHUB_KEY}`,
+    120000
+  );
+}
+
+// Fetch quotes for all stocks (sequentially to respect rate limits)
+async function loadAllStockQuotes(symbols) {
+  const results = {};
+  for (const sym of symbols) {
+    try {
+      results[sym] = await fetchStockQuote(sym);
+      await new Promise(r => setTimeout(r, 80)); // tiny delay between calls
+    } catch(e) {
+      if (e.message === 'RATE_LIMITED') break;
+      results[sym] = null;
+    }
+  }
+  state.stockQuotes = { ...state.stockQuotes, ...results };
+  return results;
+}
+
+// Dashboard: Top Stocks grid (first 8)
+async function loadTopStocks() {
+  const grid = document.getElementById('topStocksGrid');
+  const dashStocks = STOCKS.slice(0, 8);
+  await loadAllStockQuotes(dashStocks.map(s => s.symbol));
+
+  grid.innerHTML = dashStocks.map(s => {
+    const q = state.stockQuotes[s.symbol];
+    if (!q || q.c === 0) return `<div class="coin-card skeleton-card"><div class="sk sk-coin-top"></div><div class="sk sk-price"></div><div class="sk sk-chip"></div></div>`;
+    const change = q.dp || 0;
+    const up = change >= 0;
+    return `<div class="coin-card" onclick="openStockChart('${s.symbol}')">
+      <div class="coin-card-top">
+        <div class="stock-logo-wrap" style="width:32px;height:32px;border-radius:6px">
+          <img src="${stockLogoUrl(s.domain)}" alt="${s.symbol}" style="width:100%;height:100%;object-fit:contain" onerror="this.parentElement.textContent='${s.symbol.slice(0,3)}'">
+        </div>
+        <div class="coin-name-wrap">
+          <div class="coin-sym">${s.symbol}</div>
+          <div class="coin-name-sm">${s.name}</div>
+        </div>
+      </div>
+      <div class="coin-price-val">$${q.c.toFixed(2)}</div>
+      <span class="coin-change ${up?'up':'down'}">${up?'+':''}${change.toFixed(2)}%</span>
+    </div>`;
+  }).join('');
+}
+
+// Markets page: Stocks tab
+async function loadStocksMarketTable() {
+  const wrap = document.getElementById('marketTableWrap');
+  wrap.innerHTML = `
+    <div class="market-note"><div class="market-note-dot"></div> Stock prices via Finnhub · 15-min delay on free tier · US markets only</div>
+    <div class="stock-table-wrap">
+      <table class="stock-table">
+        <thead><tr><th>#</th><th>Company</th><th>Price</th><th>Change</th><th>% Change</th><th>High</th><th>Low</th><th>Prev Close</th></tr></thead>
+        <tbody id="stockTableBody">
+          ${STOCKS.map((_,i) => `<tr class="sk-row"><td><div class="sk sk-tiny w20"></div></td><td><div class="sk-coin-cell"><div class="sk sk-circle" style="border-radius:6px"></div><div><div class="sk sk-small mb4"></div><div class="sk sk-tiny"></div></div></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-chip w60"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-small"></div></td><td><div class="sk sk-small"></div></td></tr>`).join('')}
+        </tbody>
+      </table>
+    </div>`;
+
+  await loadAllStockQuotes(STOCKS.map(s => s.symbol));
+  renderStockTable();
+}
+
+function renderStockTable() {
+  const tbody = document.getElementById('stockTableBody');
+  if (!tbody) return;
+  tbody.innerHTML = STOCKS.map((s, i) => {
+    const q = state.stockQuotes[s.symbol];
+    if (!q || !q.c) return `<tr><td colspan="8" style="text-align:center;color:var(--text-dim);padding:1rem">${s.symbol} — no data</td></tr>`;
+    const change  = q.d || 0;
+    const changePct = q.dp || 0;
+    const up = changePct >= 0;
+    return `<tr onclick="openStockChart('${s.symbol}')">
+      <td class="td-rank">${i+1}</td>
+      <td><div class="td-coin">
+        ${stockLogoEl(s)}
+        <div><div class="td-coin-name">${s.name}</div><div class="td-coin-sym">${s.symbol} · ${s.sector}</div></div>
+      </div></td>
+      <td class="td-price">$${q.c.toFixed(2)}</td>
+      <td><span class="coin-change ${up?'up':'down'}">${up?'+':''}$${Math.abs(change).toFixed(2)}</span></td>
+      <td><span class="coin-change ${up?'up':'down'}">${up?'+':''}${changePct.toFixed(2)}%</span></td>
+      <td class="td-mcap">$${(q.h||0).toFixed(2)}</td>
+      <td class="td-mcap">$${(q.l||0).toFixed(2)}</td>
+      <td class="td-vol">$${(q.pc||0).toFixed(2)}</td>
+    </tr>`;
+  }).join('');
+}
+
+// Market search for stocks
+function filterStockTable(query) {
+  const q = query.toLowerCase();
+  const filtered = STOCKS.filter(s => s.name.toLowerCase().includes(q) || s.symbol.toLowerCase().includes(q));
+  const tbody = document.getElementById('stockTableBody');
+  if (!tbody) return;
+  tbody.innerHTML = filtered.map((s, i) => {
+    const qt = state.stockQuotes[s.symbol];
+    if (!qt || !qt.c) return `<tr><td colspan="8" style="text-align:center;color:var(--text-dim);padding:1rem">${s.symbol} — loading…</td></tr>`;
+    const change = qt.d || 0; const changePct = qt.dp || 0; const up = changePct >= 0;
+    return `<tr onclick="openStockChart('${s.symbol}')">
+      <td class="td-rank">${i+1}</td>
+      <td><div class="td-coin">${stockLogoEl(s)}<div><div class="td-coin-name">${s.name}</div><div class="td-coin-sym">${s.symbol}</div></div></div></td>
+      <td class="td-price">$${qt.c.toFixed(2)}</td>
+      <td><span class="coin-change ${up?'up':'down'}">${up?'+':''}$${Math.abs(change).toFixed(2)}</span></td>
+      <td><span class="coin-change ${up?'up':'down'}">${up?'+':''}${changePct.toFixed(2)}%</span></td>
+      <td class="td-mcap">$${(qt.h||0).toFixed(2)}</td>
+      <td class="td-mcap">$${(qt.l||0).toFixed(2)}</td>
+      <td class="td-vol">$${(qt.pc||0).toFixed(2)}</td>
+    </tr>`;
+  }).join('');
+}
+
+// Market mode tab switching
+document.querySelectorAll('.mmt-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.mmt-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.marketMode = btn.dataset.mode;
+
+    const toolbar   = document.querySelector('.markets-toolbar');
+    const tableWrap = document.getElementById('marketTableWrap');
+    const filters   = document.getElementById('marketFilters');
+
+    if (state.marketMode === 'stocks') {
+      filters.style.display = 'none';
+      loadStocksMarketTable();
+    } else {
+      filters.style.display = 'flex';
+      tableWrap.innerHTML = `<table class="market-table" id="marketTable">
+        <thead><tr><th>#</th><th>Coin</th><th>Price</th><th>24h %</th><th>7d %</th><th>Market Cap</th><th>Volume (24h)</th><th>7d Chart</th></tr></thead>
+        <tbody id="marketTableBody"></tbody></table>`;
+      renderMarketTable(state.allMarkets);
+    }
+  });
+});
+
+// Chart asset tab switching (Crypto / Stocks)
+document.querySelectorAll('.cat2-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.cat2-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.assetMode = btn.dataset.asset;
+
+    const coinSel  = document.getElementById('coinSelect');
+    const stockSel = document.getElementById('stockSelect');
+    const ctToggle = document.getElementById('chartTypeToggle');
+
+    if (state.assetMode === 'stocks') {
+      coinSel.style.display  = 'none';
+      stockSel.style.display = 'block';
+      ctToggle.style.display = 'none'; // candlestick works differently for stocks
+      loadStockChart(state.currentStock, state.currentDays);
+    } else {
+      coinSel.style.display  = 'block';
+      stockSel.style.display = 'none';
+      ctToggle.style.display = 'flex';
+      if (state.chartInitialized) loadPriceChart(state.currentCoin, state.currentDays);
+    }
+  });
+});
+
+// Stock chart
+window.openStockChart = function(symbol) {
+  state.currentStock = symbol;
+  state.assetMode = 'stocks';
+  document.getElementById('stockSelect').value = symbol;
+  document.getElementById('coinSelect').style.display  = 'none';
+  document.getElementById('stockSelect').style.display = 'block';
+  document.getElementById('chartTypeToggle').style.display = 'none';
+  document.querySelectorAll('.cat2-btn').forEach(b => b.classList.toggle('active', b.dataset.asset === 'stocks'));
+  state.chartInitialized = true;
+  showPage('chart');
+  loadStockChart(symbol, state.currentDays);
+};
+
+document.getElementById('stockSelect').addEventListener('change', e => {
+  state.currentStock = e.target.value;
+  if (state.assetMode === 'stocks') loadStockChart(state.currentStock, state.currentDays);
+});
+
+async function loadStockChart(symbol, days) {
+  document.getElementById('chartLoading').style.display = 'flex';
+  const toTs   = Math.floor(Date.now() / 1000);
+  const fromTs = toTs - days * 86400;
+  const resolution = days <= 1 ? '5' : days <= 7 ? '60' : days <= 90 ? 'D' : 'W';
+
+  try {
+    const [candles, quote] = await Promise.all([
+      fetchStockCandles(symbol, resolution, fromTs, toTs),
+      fetchStockQuote(symbol),
+    ]);
+
+    const stock = STOCKS.find(s => s.symbol === symbol) || { name: symbol, domain: '' };
+    const price = quote.c || 0;
+    const changePct = quote.dp || 0;
+    const up = changePct >= 0;
+
+    document.getElementById('cciName').textContent  = stock.name;
+    document.getElementById('cciPrice').textContent = '$' + price.toFixed(2);
+    const cciChange = document.getElementById('cciChange');
+    cciChange.textContent = (up?'+':'') + changePct.toFixed(2) + '%';
+    cciChange.className = 'cci-change ' + pctClass(changePct);
+    document.getElementById('cciLogo').innerHTML =
+      `<div class="stock-logo-wrap" style="width:40px;height:40px;border-radius:8px">
+         <img src="${stockLogoUrl(stock.domain)}" style="width:100%;height:100%;object-fit:contain" onerror="this.parentElement.textContent='${symbol.slice(0,3)}'">
+       </div>`;
+
+    document.getElementById('chartStats').innerHTML = [
+      { label: 'Current Price', value: '$' + price.toFixed(2) },
+      { label: 'Day Change',    value: (up?'+':'') + '$' + Math.abs(quote.d||0).toFixed(2) },
+      { label: 'Day High',      value: '$' + (quote.h||0).toFixed(2) },
+      { label: 'Day Low',       value: '$' + (quote.l||0).toFixed(2) },
+      { label: 'Prev Close',    value: '$' + (quote.pc||0).toFixed(2) },
+      { label: 'Open',          value: '$' + (quote.o||0).toFixed(2) },
+    ].map(s => `<div class="cs-card"><div class="cs-label">${s.label}</div><div class="cs-value">${s.value}</div></div>`).join('');
+
+    if (state.priceChart) { state.priceChart.destroy(); state.priceChart = null; }
+    const canvas = document.getElementById('priceChart');
+    const ctx = canvas.getContext('2d');
+
+    if (candles.s === 'ok' && candles.t?.length) {
+      // Build candlestick data
+      const candleData = candles.t.map((t, i) => ({
+        x: t * 1000, o: candles.o[i], h: candles.h[i], l: candles.l[i], c: candles.c[i],
+      }));
+
+      const isUp = candleData[candleData.length-1].c >= candleData[0].o;
+      const color = isUp ? '#10b981' : '#ef4444';
+      const gradient = ctx.createLinearGradient(0, 0, 0, 400);
+      gradient.addColorStop(0, isUp ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)');
+      gradient.addColorStop(1, 'rgba(0,0,0,0)');
+
+      // Use line chart by default (candlestick via chartjs-financial if available)
+      const closeVals = candleData.map(d => d.c);
+      const timeLabels = candleData.map(d => {
+        const dt = new Date(d.x);
+        return days <= 1 ? dt.toLocaleTimeString('en',{hour:'2-digit',minute:'2-digit'})
+             : dt.toLocaleDateString('en',{month:'short',day:'numeric'});
+      });
+
+      state.priceChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: timeLabels,
+          datasets: [{
+            data: closeVals, borderColor: color, borderWidth: 2,
+            backgroundColor: gradient, fill: true,
+            pointRadius: 0, pointHoverRadius: 4, tension: 0.2,
+          }],
+        },
+        options: {
+          responsive: true, maintainAspectRatio: true,
+          interaction: { intersect: false, mode: 'index' },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#0f1a2e', borderColor: 'rgba(59,130,246,0.3)', borderWidth: 1,
+              titleColor: '#7ba4f8', bodyColor: '#e2eaf8',
+              callbacks: { label: ctx => '$' + ctx.raw.toFixed(2) },
+            },
+          },
+          scales: {
+            x: { ticks: { color:'rgba(226,234,248,0.4)', font:{size:10,family:'Inter'}, maxTicksLimit: 8 }, grid:{ color:'rgba(255,255,255,0.04)' } },
+            y: { position:'right', ticks:{ color:'rgba(226,234,248,0.4)', font:{size:10,family:'Space Mono'}, callback: v => '$'+v.toFixed(0) }, grid:{ color:'rgba(255,255,255,0.04)' } },
+          },
+        },
+      });
+    } else {
+      document.getElementById('chartLoading').innerHTML =
+        '<div class="chart-loading-inner">⚠ No chart data for this period (market may be closed)</div>';
+      document.getElementById('chartLoading').style.display = 'flex';
+      return;
+    }
+
+    document.getElementById('chartLoading').style.display = 'none';
+  } catch(e) {
+    if (e.message !== 'RATE_LIMITED') {
+      document.getElementById('chartLoading').innerHTML =
+        '<div class="chart-loading-inner" style="color:var(--red)">⚠ Could not load stock data. Try again.</div>';
+    }
+  }
+}
+
 // ─── INIT ────────────────────────────────────────────────
 async function init() {
   await Promise.all([loadGlobalStats(), loadTopCoins()]);
   document.getElementById('lastUpdated').textContent = 'Updated: ' + new Date().toLocaleTimeString();
+  // Load top stocks for dashboard (non-blocking)
+  loadTopStocks();
   setInterval(() => {
     clearCache();
     loadGlobalStats();
